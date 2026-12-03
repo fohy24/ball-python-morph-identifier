@@ -136,8 +136,14 @@ class MorphClassifier(nn.Module):
             create_kwargs["drop_path_rate"] = drop_path_rate
 
         if head_type == "attention":
-            create_kwargs["global_pool"] = ""
+            # Do NOT pass global_pool="" before loading pretrained weights: timm's
+            # convnext_large_mlp switches head.pre_logits.fc from Linear to 1x1 Conv2d
+            # when global_pool="", breaking strict pretrained state_dict loading.
             self.backbone = timm.create_model(model_name, **create_kwargs)
+            # Query2Label uses backbone.forward_features() directly, so drop unused
+            # classifier/pre_logits head after pretrained weights are loaded.
+            if hasattr(self.backbone, "head"):
+                self.backbone.head = nn.Identity()
             self.head = Query2LabelHead(
                 in_features=self.backbone.num_features,
                 num_labels=num_labels,
