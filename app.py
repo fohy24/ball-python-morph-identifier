@@ -1,156 +1,134 @@
-import os
+"""Gradio inference app for Ball Python Morph Identifier.
+
+Automatically loads either legacy v1/v2 torchvision checkpoints or v3+ timm
+checkpoints via `src.model.load_model_from_checkpoint`, applying the exact
+normalization, image size, crop mode, and EMA/live weights that match the
+checkpoint's optimized thresholds.
+"""
+from __future__ import annotations
+
 import json
-import torch
-from torch import nn
-from torchvision import models
-from torchvision.transforms import v2
-from huggingface_hub import hf_hub_download
+import os
+
 import gradio as gr
+import torch
+from huggingface_hub import hf_hub_download
+from PIL import Image
 
-labels = [
-    'Pastel',
-    'Clown',
-    'Yellow Belly',
-    'Enchi',
-    'Piebald',
-    'Leopard',
-    'Orange Dream',
-    'Fire',
-    'Mojave',
-    'Spotnose',
-    'Banana',
-    'Desert Ghost',
-    'Black Pastel',
-    'Hypo',
-    'Normal',
-    'Pinstripe',
-    'GHI',
-    'Lesser',
-    'Cinnamon',
-    'Red Stripe',
-    'Black Head',
-    'Super Pastel',
-    'Chocolate',
-    'Axanthic (VPI)',
-    'Cypress',
-    'Vanilla',
-    'Gravel',
-    'Butter',
-    'Ultramel',
-    'Asphalt',
-    'Calico',
-    'Stranger',
-    'Spider',
-    'Lavender Albino',
-    'Hurricane',
-    'Mahogany',
-    'Albino'
-    ]
+from src.model import load_model_from_checkpoint
+from src.transforms import get_eval_transform, predict_probs_tta
 
-num_labels = len(labels)
-
-# Toggle between optimized per-class thresholds and a fixed 0.5 cutoff
 USE_OPTIMIZED_THRESHOLD = True
+TTA_MODE = os.getenv("TTA_MODE", "hflip")  # "none", "hflip", or "hvflip"
 
-# If using GPU
+REPO_ID = os.getenv("HF_REPO_ID", "samfhy/morphmarket_model")
+MODEL_FILENAME = os.getenv("MODEL_FILENAME", "model_v2_epoch26.pt")
+THRESHOLDS_FILENAME = os.getenv("THRESHOLDS_FILENAME", "optimal_thresholds_v2.json")
+LOCAL_MODEL_PATH = os.getenv("LOCAL_MODEL_PATH")
+LOCAL_THRESHOLDS_PATH = os.getenv("LOCAL_THRESHOLDS_PATH")
+
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+hf_token = os.getenv("HF_TOKEN") or os.getenv("HF_token")
 
-hf_token = os.getenv('HF_token')
-model_path = hf_hub_download(repo_id="samfhy/morphmarket_model", filename="model_v1_epoch20.pt", token=hf_token)
-checkpoint = torch.load(model_path, map_location=device)
+model_path = LOCAL_MODEL_PATH or hf_hub_download(
+    repo_id=REPO_ID, filename=MODEL_FILENAME, token=hf_token
+)
+thresholds_path = LOCAL_THRESHOLDS_PATH or hf_hub_download(
+    repo_id=REPO_ID, filename=THRESHOLDS_FILENAME, token=hf_token
+)
 
-# Load per-class optimized thresholds
-thresholds_path = hf_hub_download(repo_id="samfhy/morphmarket_model", filename="optimal_thresholds_model2_v1.json", token=hf_token)
-with open(thresholds_path, 'r') as f:
-    optimal_thresholds = json.load(f)
+# `weights="auto"` loads ema_state_dict on legacy v2 checkpoints (matching
+# optimal_thresholds_v2.json) and model_state_dict on v3+ best.pt checkpoints.
+model, meta = load_model_from_checkpoint(model_path, device=device, weights="auto")
+labels: list[str] = meta["labels"]
 
-new_layers = nn.Sequential(
-    nn.LazyLinear(2048),
-    nn.BatchNorm1d(2048),
-    nn.ReLU(),
-    nn.Dropout(0.5),
-    nn.LazyLinear(num_labels)
-    )
+with open(thresholds_path, "r", encoding="utf-8") as f:
+    optimal_thresholds: dict[str, float] = json.load(f)
 
-IMAGE_SIZE = checkpoint['image_size']
-transform = v2.Compose([
-    v2.ToImage(),
-    v2.Resize((IMAGE_SIZE, IMAGE_SIZE)),
-    v2.ToDtype(torch.float32, scale=True),
-    v2.Normalize(mean=[0.6007, 0.5679, 0.5206], std=[0.2411, 0.2392, 0.2479]),
-    ])
+eval_transform = get_eval_transform(
+    image_size=meta["image_size"],
+    mean=meta["norm_mean"],
+    std=meta["norm_std"],
+    crop_mode=meta["crop_mode"],
+)
 
-tta_transform = v2.Compose([
-    v2.ToImage(),
-    v2.Resize((IMAGE_SIZE, IMAGE_SIZE)),
-    v2.RandomHorizontalFlip(p=1.0),
-    v2.ToDtype(torch.float32, scale=True),
-    v2.Normalize(mean=[0.6007, 0.5679, 0.5206], std=[0.2411, 0.2392, 0.2479]),
-    ])
 
-efficientnet = models.efficientnet_v2_l(weights='EfficientNet_V2_L_Weights.DEFAULT')
-efficientnet.classifier = new_layers
-efficientnet.load_state_dict(checkpoint['model_state_dict'])
-efficientnet.to(device).eval()
-
-def predict(img):
-    if img is None:
-        return {}
-    img = img.convert('RGB')
-
-    base_input = transform(img).unsqueeze(0).to(device)
-    flipped_input = tta_transform(img).unsqueeze(0).to(device)
-
+def _predict_single(img: Image.Image) -> torch.Tensor:
+    tensor = eval_transform(img.convert("RGB")).unsqueeze(0).to(device)
     with torch.no_grad():
-        base_probs = torch.sigmoid(efficientnet(base_input))
-        flipped_probs = torch.sigmoid(efficientnet(flipped_input))
+        _, probs = predict_probs_tta(model, tensor, tta_mode=TTA_MODE)
+    return probs.squeeze(0).cpu()
 
-    predicted_probs = ((base_probs + flipped_probs) / 2.0).cpu().flatten().tolist()
 
-    prediction_dict = {}
+def predict(img: Image.Image | None, extra_files: list | None = None) -> dict[str, float]:
+    images: list[Image.Image] = []
+    if img is not None:
+        images.append(img)
+    if extra_files:
+        for fobj in extra_files:
+            path = fobj if isinstance(fobj, str) else getattr(fobj, "name", None)
+            if path and os.path.exists(path):
+                with Image.open(path) as im:
+                    images.append(im.convert("RGB"))
+    if not images:
+        return {}
+
+    # Average probabilities across all uploaded angles of the same snake
+    probs_stack = torch.stack([_predict_single(im) for im in images], dim=0)
+    predicted_probs = probs_stack.mean(dim=0).tolist()
+
+    prediction_dict: dict[str, float] = {}
     for i, label in enumerate(labels):
         thresh = optimal_thresholds.get(label, 0.5) if USE_OPTIMIZED_THRESHOLD else 0.5
         if predicted_probs[i] >= thresh:
-            prediction_dict[label] = predicted_probs[i]
+            prediction_dict[label] = float(predicted_probs[i])
 
     return prediction_dict
 
 
-with gr.Blocks(title='Ball Python Morph Identifier') as demo:
+morph_list_md = ", ".join(sorted(labels))
+example_rows = [
+    ["enchi_albino_clown.png"],
+    ["mojave_ghi.png"],
+    ["hypo_banana_pastel_enchi.png"],
+    ["yb_pastel_gravel.png"],
+    ["ivory.png"],
+]
+existing_examples = [row for row in example_rows if os.path.exists(row[0])]
+
+with gr.Blocks(title="Ball Python Morph Identifier") as demo:
     gr.Markdown("# Ball Python Morph Identifier")
     gr.Markdown("Upload or paste an image of your ball python to identify its morphs!")
-    gr.Markdown("""
+    gr.Markdown(
+        """
         If you're unfamiliar with snakes, ball pythons come in various patterns and colors,
-        called *morphs*, which can be difficult to distinguish without expert knowledge.
-        This tool automatically identifies these unique variations, making identification accessible to everyone.
-        Try selecting one of the examples and click "Identify Morphs" to see how it works!
-        """)
+        called *morphs*, which can be difficult to distinguish without expert knowledge.  
+        This tool automatically identifies these unique variations, making identification accessible to everyone.  
+        For subtle morphs (like Yellow Belly, Gravel, or Spotnose), uploading additional angles
+        (belly/flank and headstamp) improves accuracy!
+        """
+    )
 
-    with gr.Accordion("Click here to show all the morphs that can be predicted", open=False):
-        gr.Markdown("""
-        Albino, Asphalt, Banana, Black Head, Black Pastel, Butter, Calico, Chocolate, Cinnamon, Clown,
-        Desert Ghost, Enchi, Fire, GHI, Gravel, Hypo, Leopard, Lesser, Mojave, Normal,
-        Orange Dream, Pastel, Piebald, Pinstripe, Red Stripe, Spider, Spotnose, Super Pastel, Vanilla, Yellow Belly
-        """)
+    with gr.Accordion(f"Click here to show all {len(labels)} identifiable morphs", open=False):
+        gr.Markdown(morph_list_md)
 
     with gr.Row():
         with gr.Column(scale=1):
-            img_input = gr.Image(type="pil", label="Upload/Paste Image")
-            gr.Examples(
-                examples=[
-                    ["enchi_albino_clown.png", "Enchi, Albino, Clown"],
-                    ["mojave_ghi.png", "Mojave, GHI"],
-                    ["hypo_banana_pastel_enchi.png", "Hypo, Banana, Pastel, Enchi"],
-                    ["yb_pastel_gravel.png", "Yellow Belly, Pastel, Gravel"],
-                    ["ivory.png", "Super Yellow Belly"]
-                    ],
-                inputs=[img_input]
-            )
+            img_input = gr.Image(type="pil", label="Upload/Paste Main Image")
+            with gr.Accordion("Optional: add extra angles (head / belly)", open=False):
+                extra_input = gr.File(
+                    file_count="multiple",
+                    file_types=["image"],
+                    label="Additional photos of the same snake",
+                )
+            if existing_examples:
+                gr.Examples(examples=existing_examples, inputs=[img_input])
             predict_btn = gr.Button("Identify Morphs", variant="primary")
 
         with gr.Column(scale=1):
             label_output = gr.Label(label="Predicted Morphs")
 
-    predict_btn.click(fn=predict, inputs=[img_input], outputs=label_output)
+    predict_btn.click(fn=predict, inputs=[img_input, extra_input], outputs=label_output)
 
-demo.launch()
+if __name__ == "__main__":
+    demo.launch()

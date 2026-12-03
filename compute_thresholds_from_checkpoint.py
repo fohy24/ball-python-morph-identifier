@@ -1,177 +1,127 @@
-"""
-Compute optimal per-class thresholds from a saved checkpoint.
+"""Compute optimal per-class thresholds from any saved checkpoint (legacy v1/v2 or v3 timm).
+
+Automatically reads architecture, image size, normalization, and crop mode from
+the checkpoint via `src.model.load_model_from_checkpoint`, runs exact PR-curve
+F1 optimization (`precision_recall_curve`), and only refreshes BatchNorm stats
+if the checkpoint contains un-refreshed BatchNorm layers (optionally saving the
+updated BN stats back into a new checkpoint so deployment matches thresholds).
 
 Usage:
-    python compute_thresholds_from_checkpoint.py --checkpoint model/model_v1_epoch3.pt
-
-Reproduces the exact same train/val split as the training script
-(GroupShuffleSplit with random_state=123) so the validation set
-matches what the model was trained against.
+    python compute_thresholds_from_checkpoint.py --checkpoint runs/v3_convnext_large/best.pt
+    python compute_thresholds_from_checkpoint.py --checkpoint model/model_v2_epoch26.pt --legacy-split
 """
+from __future__ import annotations
 
 import argparse
 import json
-import multiprocessing
 import os
 
 import numpy as np
 import pandas as pd
 import torch
-from PIL import Image, ImageFile
-from sklearn.metrics import f1_score
-from sklearn.model_selection import GroupShuffleSplit
-from torch import nn
-from torch.utils.data import DataLoader, Dataset
-from torchvision import models
-from torchvision.transforms import v2
+from torch.optim.swa_utils import update_bn
+from torch.utils.data import DataLoader
 
-ImageFile.LOAD_TRUNCATED_IMAGES = True
-
-# Must match training script
-SUBSET = True
-IMAGE_SIZE = 384
-BATCH_SIZE = 16
-RANDOM_STATE = 123
-SUBSET_FRAC = 0.005
-TRAIN_TEST_SPLIT = 0.85
-TRAIN_VAL_SPLIT = 0.8
+from src.dataset import PythonGeneDataset, get_gene_columns, get_splits
+from src.evaluation import evaluate, optimize_thresholds_pr
+from src.model import has_batchnorm, load_model_from_checkpoint
+from src.transforms import get_eval_transform
 
 
-class PythonGeneDataset(Dataset):
-    def __init__(self, labels_df, img_dir, indices=None, transform=None):
-        self.labels_df = labels_df
-        if indices is not None:
-            self.labels_df = self.labels_df.iloc[indices]
-        self.img_dir = img_dir
-        self.transform = transform
-
-    def __len__(self):
-        return len(self.labels_df)
-
-    def __getitem__(self, idx):
-        img_name = os.path.join(self.img_dir, f"{self.labels_df.iloc[idx, 0]}.png")
-        image = Image.open(img_name).convert('RGB')
-        labels = torch.tensor(self.labels_df.iloc[idx, 7:].astype('float32').values)
-        if self.transform:
-            image = self.transform(image)
-        return image, labels
-
-
-def build_model(num_labels):
-    efficientnet = models.efficientnet_v2_l(weights='EfficientNet_V2_L_Weights.DEFAULT')
-    efficientnet.classifier = nn.Sequential(
-        nn.LazyLinear(2048),
-        nn.BatchNorm1d(2048),
-        nn.ReLU(),
-        nn.Dropout(0.5),
-        nn.LazyLinear(num_labels),
-    )
-    return efficientnet
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--checkpoint', required=True, help='Path to .pt checkpoint')
-    parser.add_argument('--csv', default='data/top37_gene_df.csv')
-    parser.add_argument('--img-dir', default='data/img/')
-    parser.add_argument('--output', default=None,
-                        help='Output JSON path (default: results/optimal_thresholds_<checkpoint_stem>.json)')
-    parser.add_argument('--no-subset', action='store_true',
-                        help='Disable SUBSET sampling (use full dataset)')
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--checkpoint", required=True, help="Path to .pt checkpoint")
+    parser.add_argument("--csv", default="data/top37_gene_df.csv")
+    parser.add_argument("--img-dir", default="data/img")
+    parser.add_argument("--split-csv", default="data/top37_splits.csv")
+    parser.add_argument("--legacy-split", action="store_true",
+                        help="Use v1/v2 GroupShuffleSplit(random_state=123) (auto-enabled for legacy checkpoints)")
+    parser.add_argument("--output", default=None,
+                        help="Output JSON path (default: results/optimal_thresholds_<stem>.json)")
+    parser.add_argument("--weights", choices=["auto", "ema", "live"], default="auto")
+    parser.add_argument("--tta", choices=["none", "hflip", "hvflip"], default="hflip")
+    parser.add_argument("--no-update-bn", action="store_true",
+                        help="Skip BatchNorm refresh even for legacy EMA checkpoints")
+    parser.add_argument("--save-updated-checkpoint", default=None,
+                        help="If update_bn runs, optionally save the BN-refreshed checkpoint to this path")
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--num-workers", type=int, default=8)
+    parser.add_argument("--subset", type=float, default=None)
+    parser.add_argument("--no-channels-last", action="store_true")
+    parser.add_argument("--seed", type=int, default=123)
     args = parser.parse_args()
-
-    use_subset = not args.no_subset and SUBSET
 
     if args.output is None:
         stem = os.path.splitext(os.path.basename(args.checkpoint))[0]
-        args.output = f'results/optimal_thresholds_{stem}.json'
-    os.makedirs(os.path.dirname(args.output), exist_ok=True)
+        args.output = f"results/optimal_thresholds_{stem}.json"
+    os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)
 
-    # --- Reproduce splits exactly ---
-    labels_extended = pd.read_csv(args.csv)
-    if use_subset:
-        labels_extended = labels_extended.sample(frac=SUBSET_FRAC, random_state=RANDOM_STATE)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    channels_last = not args.no_channels_last
+    autocast_dtype = torch.bfloat16 if (device.type == "cuda" and torch.cuda.is_bf16_supported()) else torch.float16
 
-    clean_possible_genes = labels_extended.columns.to_list()[7:]
-    num_labels = len(clean_possible_genes)
-    print(f'Number of labels: {num_labels}')
-
-    listing_ids = labels_extended['index'].astype(str).str.split('-').str[0]
-    gss = GroupShuffleSplit(n_splits=1, train_size=TRAIN_TEST_SPLIT, random_state=RANDOM_STATE)
-    train_idx, _ = next(gss.split(labels_extended, groups=listing_ids))
-    train_df = labels_extended.iloc[train_idx].reset_index(drop=True)
-
-    train_listing_ids = train_df['index'].astype(str).str.split('-').str[0]
-    gss_val = GroupShuffleSplit(n_splits=1, train_size=TRAIN_VAL_SPLIT, random_state=RANDOM_STATE)
-    _, valid_sub_idx = next(gss_val.split(train_df, groups=train_listing_ids))
-
-    eval_transform = v2.Compose([
-        v2.ToImage(),
-        v2.Resize((IMAGE_SIZE, IMAGE_SIZE)),
-        v2.ToDtype(torch.float32, scale=True),
-        v2.Normalize(mean=[0.6007, 0.5679, 0.5206], std=[0.2411, 0.2392, 0.2479]),
-    ])
-
-    valid_dataset = PythonGeneDataset(
-        labels_df=train_df, img_dir=args.img_dir,
-        indices=valid_sub_idx, transform=eval_transform,
-    )
-    print(f'Valid size: {len(valid_dataset)}')
-
-    num_workers = multiprocessing.cpu_count()
-    valid_loader = DataLoader(
-        valid_dataset, batch_size=BATCH_SIZE, shuffle=False,
-        num_workers=num_workers, pin_memory=True,
+    model, meta = load_model_from_checkpoint(args.checkpoint, device=device, weights=args.weights)
+    if channels_last:
+        model = model.to(memory_format=torch.channels_last)
+    print(
+        f"Loaded {args.checkpoint} -> {meta['model_name']} (head={meta['head_type']}, "
+        f"weights={meta['weights_key']}, size={meta['image_size']}px, crop={meta['crop_mode']}, "
+        f"epoch={meta['epoch']}, valid_mAP={meta['valid_mAP']}, ema_valid_mAP={meta['ema_valid_mAP']})"
     )
 
-    # --- Load model ---
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    print(f'Using: {device}')
+    use_legacy_split = args.legacy_split or meta["is_legacy"]
+    split_csv = None if (use_legacy_split or args.subset is not None) else args.split_csv
 
-    efficientnet = build_model(num_labels)
-    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    # Materialize LazyLinear with a dummy forward pass before loading state_dict
-    efficientnet.to(device).eval()
-    with torch.no_grad():
-        _ = efficientnet(torch.zeros(2, 3, IMAGE_SIZE, IMAGE_SIZE, device=device))
-    efficientnet.load_state_dict(checkpoint['model_state_dict'])
-    efficientnet.eval()
-    print(f'Loaded checkpoint: {args.checkpoint} '
-          f'(epoch {checkpoint.get("epoch", "?")}, '
-          f'phase {checkpoint.get("phase", "?")}, '
-          f'valid_mAP {checkpoint.get("valid_mAP", float("nan")):.4f})')
+    df = pd.read_csv(args.csv)
+    if args.subset is not None:
+        df = df.sample(frac=args.subset, random_state=args.seed).reset_index(drop=True)
+    gene_cols = get_gene_columns(df)
+    if len(gene_cols) != meta["num_labels"]:
+        raise SystemExit(f"Label count mismatch: CSV has {len(gene_cols)}, checkpoint has {meta['num_labels']}")
 
-    # --- Predict on validation set ---
-    all_val_preds, all_val_targets = [], []
-    with torch.no_grad():
-        for inputs, targets in valid_loader:
-            inputs = inputs.to(device)
-            outputs = efficientnet(inputs)
-            all_val_preds.append(torch.sigmoid(outputs).cpu())
-            all_val_targets.append(targets)
+    train_idx, val_idx, _ = get_splits(
+        df, gene_cols, split_csv=split_csv, legacy_split=use_legacy_split, seed=args.seed
+    )
+    eval_tf = get_eval_transform(meta["image_size"], meta["norm_mean"], meta["norm_std"], crop_mode=meta["crop_mode"])
 
-    all_val_preds = torch.cat(all_val_preds, dim=0).numpy()
-    all_val_targets = torch.cat(all_val_targets, dim=0).numpy()
+    # Only run update_bn when model actually has BatchNorm layers and stats aren't already refreshed
+    needs_bn = (
+        has_batchnorm(model)
+        and meta["weights_key"] == "ema_state_dict"
+        and not meta["bn_updated"]
+        and not args.no_update_bn
+    )
+    if needs_bn:
+        print(f"Recomputing BatchNorm stats over {len(train_idx):,} training images...")
+        bn_ds = PythonGeneDataset(df, args.img_dir, gene_cols=gene_cols, indices=train_idx, transform=eval_tf)
+        bn_loader = DataLoader(bn_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=True)
+        update_bn(bn_loader, model, device=device)
+        model.eval()
+        if args.save_updated_checkpoint:
+            raw_ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+            raw_ckpt[meta["weights_key"]] = {k: v.detach().cpu() for k, v in model.state_dict().items()}
+            raw_ckpt["bn_updated"] = True
+            torch.save(raw_ckpt, args.save_updated_checkpoint)
+            print(f"Saved BN-refreshed checkpoint to {args.save_updated_checkpoint}")
 
-    # --- Optimize thresholds ---
-    print('\n=== Optimizing per-class thresholds on validation set ===')
-    optimal_thresholds = []
-    for i in range(num_labels):
-        best_thresh, best_f1 = 0.5, 0.0
-        for thresh in np.arange(0.1, 0.91, 0.05):
-            preds_binary = (all_val_preds[:, i] >= thresh).astype(float)
-            f1 = f1_score(all_val_targets[:, i], preds_binary, zero_division=0)
-            if f1 > best_f1:
-                best_f1 = f1
-                best_thresh = thresh
-        optimal_thresholds.append(float(best_thresh))
-        print(f'  {clean_possible_genes[i]}: threshold={best_thresh:.2f}, val F1={best_f1:.4f}')
+    val_ds = PythonGeneDataset(df, args.img_dir, gene_cols=gene_cols, indices=val_idx, transform=eval_tf)
+    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=True)
+    print(f"Evaluating on {len(val_ds):,} validation images (TTA={args.tta})...")
 
-    thresholds_dict = {gene: thresh for gene, thresh in zip(clean_possible_genes, optimal_thresholds)}
-    with open(args.output, 'w') as f:
+    val_res = evaluate(
+        model, val_loader, device, criterion=None,
+        autocast_dtype=autocast_dtype, tta_mode=args.tta, channels_last=channels_last,
+    )
+    print(f"Validation mAP (TTA={args.tta}): {val_res['mAP']:.4f}")
+
+    thresholds_dict, val_f1_dict = optimize_thresholds_pr(val_res["probs"], val_res["targets"], gene_cols)
+    for gene in gene_cols:
+        print(f"  {gene:20s}: threshold={thresholds_dict[gene]:.4f}, val_F1={val_f1_dict[gene]:.4f}")
+
+    with open(args.output, "w", encoding="utf-8") as f:
         json.dump(thresholds_dict, f, indent=2)
-    print(f'\nOptimal thresholds saved to {args.output}')
+    print(f"\nSaved exact PR-curve thresholds to {args.output}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

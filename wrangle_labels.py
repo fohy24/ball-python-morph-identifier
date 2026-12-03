@@ -1,14 +1,39 @@
-"""Wrangle all CSVs in data/labels/ into the format of data/selected_gene_df.csv.
+"""Wrangle all CSVs in data/labels/ into the one-hot format used for training.
 
-Columns H onwards are one-hot binary columns, one per unique gene found across
-the union of the `genes` lists (heterozygous genes excluded).
+Columns H onwards (index 7+) are one-hot binary columns, one per unique visual
+gene found across the union of the `genes` lists (recessive heterozygous tags
+excluded, while visual morphs whose names contain 'Het'—such as 'Het Red
+Axanthic'—are preserved).
 """
 import argparse
 import ast
 import os
+import re
 
 import numpy as np
 import pandas as pd
+
+# Visual incomplete-dominant morphs whose canonical MorphMarket names start with
+# "Het " even though they are visually expressed (not silent recessive carriers).
+VISUAL_HET_WHITELIST = frozenset({
+    "het red axanthic",
+    "het daddy",
+    "het russo",
+})
+
+# Matches recessive carrier tags like "Het Clown", "100% Het Piebald",
+# "66% Het Hypo", "50% Het Albino", "Pos Het Desert Ghost".
+RECESSIVE_HET_RE = re.compile(
+    r"^(?:\d+%\s+|pos(?:sible)?\s+)?het\s+",
+    re.IGNORECASE,
+)
+
+
+def is_recessive_het(gene: str) -> bool:
+    name = gene.strip().lower()
+    if name in VISUAL_HET_WHITELIST:
+        return False
+    return bool(RECESSIVE_HET_RE.match(name)) or " het " in name
 
 
 def load_labels(folder_path: str) -> pd.DataFrame:
@@ -19,32 +44,65 @@ def load_labels(folder_path: str) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
-def clean_genes(labels: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
-    labels.loc[labels["genes"] == "[]", "genes"] = '["Normal"]'
+def clean_genes(
+    labels: pd.DataFrame,
+    drop_contradictions: bool = True,
+    merge_butter_lesser: bool = False,
+) -> tuple[pd.DataFrame, list[str]]:
+    labels = labels.copy()
+    labels.loc[labels["genes"].isna() | (labels["genes"] == "[]"), "genes"] = '["Normal"]'
 
     parsed = [ast.literal_eval(g) for g in labels["genes"]]
-    no_het = [[item for item in lst if "het" not in item.lower()] for lst in parsed]
-    no_het = [["Normal"] if not lst else lst for lst in no_het]
+    cleaned = []
+    for lst in parsed:
+        visual = [item.strip() for item in lst if item and not is_recessive_het(item)]
+        if merge_butter_lesser:
+            # Butter and Lesser are visually identical allelic lines; deduplicate
+            # unless both are present (Butter+Lesser = Blue-Eyed Leucistic, keep
+            # a single merged tag so single-gene Butter/Lesser aren't confused).
+            visual = ["Lesser/Butter" if g in ("Butter", "Lesser") else g for g in visual]
+        # Preserve order while deduplicating
+        visual = list(dict.fromkeys(visual))
+        if not visual:
+            visual = ["Normal"]
+        cleaned.append(visual)
 
-    labels = labels.copy()
-    labels["genes"] = no_het
+    labels["genes"] = cleaned
 
-    union = sorted({gene for lst in no_het for gene in lst})
+    if drop_contradictions:
+        # Biologically impossible combos are a high-precision signature of
+        # scraper parent-trait leakage (Sire/Dam chips merged onto the baby):
+        #   1) "Normal" co-occurring with any visual morph
+        #   2) "Pastel" and "Super Pastel" on the same snake (same single locus)
+        def _is_contradiction(g_list: list[str]) -> bool:
+            s = set(g_list)
+            if "Normal" in s and len(s) > 1:
+                return True
+            if "Pastel" in s and "Super Pastel" in s:
+                return True
+            return False
+
+        bad_mask = labels["genes"].apply(_is_contradiction)
+        n_bad = int(bad_mask.sum())
+        if n_bad > 0:
+            print(f"Dropped {n_bad:,} biologically contradictory rows "
+                  f"(Normal+morph or Pastel+Super Pastel)")
+            labels = labels.loc[~bad_mask].reset_index(drop=True)
+
+    union = sorted({gene for lst in labels["genes"] for gene in lst})
     return labels, union
 
 
 def expand_genes(labels: pd.DataFrame, gene_columns: list[str]) -> pd.DataFrame:
-    extension = pd.DataFrame(
-        np.zeros([labels.shape[0], len(gene_columns)], dtype=int),
-        columns=gene_columns,
-    )
-    extended = pd.concat([labels.reset_index(drop=True), extension], axis=1)
-
+    col_to_idx = {g: i for i, g in enumerate(gene_columns)}
+    mat = np.zeros((len(labels), len(gene_columns)), dtype=np.int8)
     for row_idx, gene_list in enumerate(labels["genes"]):
         for gene in gene_list:
-            extended.at[row_idx, gene] = 1
+            mat[row_idx, col_to_idx[gene]] = 1
 
-    assert list(extended[gene_columns].sum(axis=1)) == [len(lst) for lst in labels["genes"]]
+    extension = pd.DataFrame(mat, columns=gene_columns)
+    extended = pd.concat([labels.reset_index(drop=True), extension], axis=1)
+    assert np.array_equal(mat.sum(axis=1), np.array([len(lst) for lst in labels["genes"]]))
     return extended
 
 
@@ -58,13 +116,42 @@ def main():
         default=None,
         help="Keep only the K most common morphs as columns; drop listings with any morph outside that set.",
     )
+    parser.add_argument(
+        "--keep-contradictions",
+        action="store_true",
+        help="Keep biologically impossible rows (Normal+morph, Pastel+Super Pastel).",
+    )
+    parser.add_argument(
+        "--merge-butter-lesser",
+        action="store_true",
+        help="Merge visually indistinguishable Butter and Lesser into 'Lesser/Butter'.",
+    )
+    parser.add_argument(
+        "--img-dir",
+        default=None,
+        help="If set, drop rows whose corresponding <index>.png or <index>.jpg does not exist in this directory.",
+    )
     args = parser.parse_args()
 
     labels = load_labels(args.input_dir)
-    print(f"Loaded {labels.shape[0]} rows from {args.input_dir}")
+    print(f"Loaded {labels.shape[0]:,} rows from {args.input_dir}")
 
-    labels, gene_columns = clean_genes(labels)
-    print(f"Found {len(gene_columns)} unique genes (het excluded)")
+    if args.img_dir:
+        existing = {
+            os.path.splitext(f)[0]
+            for f in os.listdir(args.img_dir)
+            if f.lower().endswith((".png", ".jpg", ".jpeg"))
+        }
+        before = len(labels)
+        labels = labels.loc[labels["index"].astype(str).isin(existing)].reset_index(drop=True)
+        print(f"Filtered to existing images in {args.img_dir}: dropped {before - len(labels):,} missing rows ({len(labels):,} kept)")
+
+    labels, gene_columns = clean_genes(
+        labels,
+        drop_contradictions=not args.keep_contradictions,
+        merge_butter_lesser=args.merge_butter_lesser,
+    )
+    print(f"Found {len(gene_columns)} unique visual genes (recessive hets excluded)")
 
     if args.top_k is not None:
         gene_counts = pd.Series(
@@ -75,7 +162,7 @@ def main():
         mask = labels["genes"].apply(lambda lst: set(lst).issubset(top_k_set))
         labels = labels.loc[mask].reset_index(drop=True)
         gene_columns = top_k
-        print(f"Filtered to top-{args.top_k} morphs: {labels.shape[0]} rows kept")
+        print(f"Filtered to top-{args.top_k} morphs: {labels.shape[0]:,} rows kept")
 
     extended = expand_genes(labels, gene_columns)
     extended.to_csv(args.output, index=False)

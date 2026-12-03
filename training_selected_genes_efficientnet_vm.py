@@ -1,24 +1,24 @@
+"""DEPRECATED: Legacy GCS-backed GCE VM training script.
+
+Superseded by the unified local/Colab pipeline in `train.py` (no GCP bucket
+dependency; supports ConvNeXt-Large CLIP + Query2Label head, progressive
+resizing, fp32 loss, clean EMA, and Colab checkpoint resume).
+"""
 import pandas as pd
 import numpy as np
-import ast
+import itertools
 
 import torch
-from torch.utils.data import Dataset, DataLoader, Subset
-from torch import nn, optim
-from torchvision import datasets, utils, models
-import torch.nn.functional as F
+from torch.utils.data import Dataset, DataLoader, WeightedRandomSampler
+from torch import nn
 from torch.amp import autocast
 from torch.optim.lr_scheduler import CosineAnnealingLR, SequentialLR, LinearLR
-import torch.optim as optim
 from torchvision.transforms import v2
-import multiprocessing
+import timm
 
-from copy import deepcopy
-from torch.utils.checkpoint import checkpoint_sequential
-from torch.optim.swa_utils import AveragedModel, update_bn
+from torch.optim.swa_utils import AveragedModel, update_bn, get_ema_multi_avg_fn
 
-from sklearn.model_selection import GroupShuffleSplit, train_test_split
-import matplotlib.pyplot as plt
+from sklearn.model_selection import GroupShuffleSplit
 from PIL import Image, ImageFile
 import os
 import json
@@ -36,6 +36,7 @@ SUBSET = False
 IMAGE_SIZE = 480
 BATCH_SIZE = 32
 LEARNING_RATE = 0.00004
+MODEL_NAME = 'tf_efficientnetv2_l.in21k_ft_in1k'
 
 LOAD_CHECKPOINT = False
 checkpoint_version = 1
@@ -47,7 +48,7 @@ FINETUNE_EPOCHS = 24
 EARLY_STOPPING_PATIENCE = 5
 
 SAVE_CHECKPOINT = True
-SAVE_AS_VERSION = "2"
+SAVE_AS_VERSION = "3"
 
 GCP_PROJECT = 'beaming-opus-494700-q4'
 GCS_MODELS = 'gs://bp-scraper-images/models'
@@ -60,7 +61,6 @@ PREFETCH_FACTOR = 4
 USE_BF16 = True
 USE_CHANNELS_LAST = True
 USE_GRAD_CKPT = True
-GRAD_CKPT_SEGMENTS = 4
 USE_COMPILE = True
 COMPILE_MODE = 'default'
 EMA_DECAY = 0.9998
@@ -93,28 +93,6 @@ class PythonGeneDataset(Dataset):
         if self.transform:
             image = self.transform(image)
         return image, labels
-
-
-class FocalLoss(nn.Module):
-    def __init__(self, gamma=2.0, alpha=None, reduction='mean'):
-        super(FocalLoss, self).__init__()
-        self.gamma = gamma
-        self.alpha = alpha
-        self.reduction = reduction
-
-    def forward(self, inputs, targets):
-        BCE_loss = F.binary_cross_entropy_with_logits(inputs, targets, reduction='none')
-        pt = torch.exp(-BCE_loss)
-        F_loss = (1 - pt) ** self.gamma * BCE_loss
-        if self.alpha is not None:
-            alpha = self.alpha.to(inputs.device)
-            F_loss = alpha * F_loss
-        if self.reduction == 'mean':
-            return torch.mean(F_loss)
-        elif self.reduction == 'sum':
-            return torch.sum(F_loss)
-        else:
-            return F_loss
 
 
 class AsymmetricLoss(nn.Module):
@@ -211,90 +189,12 @@ def build_param_groups(named_params, lr, weight_decay=0.01):
     ]
 
 
-class _GradCkptForwardMixin:
-    """Mixin that overrides EfficientNet._forward_impl to run `features` through
-    checkpoint_sequential when training and at least one feature param needs grad.
-    Implemented as a class mixin (rather than a closure-based monkey patch) so that
-    AveragedModel's deepcopy produces an EMA module whose forward correctly resolves
-    `self.features`/`avgpool`/`classifier` to its own deep-copied submodules."""
-    _grad_ckpt_segments = 4
-
-    def _forward_impl(self, x):
-        use_ckpt = (
-            self.training
-            and USE_GRAD_CKPT
-            and any(p.requires_grad for p in self.features.parameters())
-        )
-        if use_ckpt:
-            x = checkpoint_sequential(
-                self.features, self._grad_ckpt_segments, x, use_reentrant=False
-            )
-        else:
-            x = self.features(x)
-        x = self.avgpool(x)
-        x = torch.flatten(x, 1)
-        x = self.classifier(x)
-        return x
-
-
-def _enable_grad_ckpt(model, segments=4):
-    """Enable grad checkpointing on `model.features` via class-level mixin.
-    Mutates `model.__class__` to a dynamic subclass that inherits from the mixin."""
-    parent = type(model)
-    new_cls = type(parent.__name__ + 'GradCkpt', (_GradCkptForwardMixin, parent), {})
-    model.__class__ = new_cls
-    model._grad_ckpt_segments = segments
-    return model
-
-
-def compute_mAP(model, data_loader, device, num_labels):
-    model.eval()
-    all_preds = []
-    all_targets = []
-
-    with torch.no_grad():
-        for inputs, targets in data_loader:
-            inputs = inputs.to(device)
-            targets = targets.to(device)
-            outputs = model(inputs)
-            preds = torch.sigmoid(outputs)
-            all_preds.append(preds.cpu())
-            all_targets.append(targets.cpu())
-
-    all_preds = torch.cat(all_preds, dim=0)
-    all_targets = torch.cat(all_targets, dim=0)
-
-    APs = []
-    for i in range(num_labels):
-        class_preds = all_preds[:, i]
-        class_targets = all_targets[:, i]
-        if torch.sum(class_targets) == 0:
-            continue
-        sorted_indices = torch.argsort(class_preds, descending=True)
-        sorted_targets = class_targets[sorted_indices]
-        true_positives = torch.cumsum(sorted_targets, dim=0).float()
-        false_positives = torch.cumsum((sorted_targets == 0), dim=0).float()
-        precision = true_positives / (true_positives + false_positives + 1e-10)
-        recall = true_positives / (torch.sum(class_targets) + 1e-10)
-        precision = torch.cat([torch.tensor([1.0]), precision])
-        recall = torch.cat([torch.tensor([0.0]), recall])
-        for j in range(len(precision) - 1, 0, -1):
-            precision[j-1] = max(precision[j-1], precision[j])
-        AP = 0.0
-        for j in range(len(precision) - 1):
-            AP += (recall[j+1] - recall[j]) * precision[j+1]
-        APs.append(AP.item())
-
-    if len(APs) == 0:
-        return 0.0, []
-    mAP = sum(APs) / len(APs)
-    return mAP, APs
-
-
 def evaluate(model, data_loader, device, num_labels, criterion,
              autocast_dtype=torch.bfloat16, tta_hflip=False,
              channels_last=True):
-    """Single-pass eval: returns (avg_loss, mAP, per_class_AP)."""
+    """Single-pass eval: returns (avg_loss, mAP, per_class_AP, kept_class_indices).
+    Classes with no positive samples in the loader are skipped; kept_class_indices
+    maps each entry of per_class_AP back to its label column."""
     model.eval()
     all_preds, all_targets = [], []
     total_loss = 0.0
@@ -326,6 +226,7 @@ def evaluate(model, data_loader, device, num_labels, criterion,
     all_targets = torch.cat(all_targets, dim=0)
 
     APs = []
+    kept_classes = []
     for i in range(num_labels):
         cp = all_preds[:, i]
         ct = all_targets[:, i]
@@ -345,9 +246,10 @@ def evaluate(model, data_loader, device, num_labels, criterion,
         for j in range(len(precision) - 1):
             AP += (recall[j+1] - recall[j]) * precision[j+1]
         APs.append(AP.item())
+        kept_classes.append(i)
 
     mAP = sum(APs) / max(len(APs), 1) if APs else 0.0
-    return avg_loss, mAP, APs
+    return avg_loss, mAP, APs, kept_classes
 
 
 def strip_compile_prefix(state_dict):
@@ -356,7 +258,7 @@ def strip_compile_prefix(state_dict):
 
 
 #########################################################################
-# Main — everything below only runs in the main process
+# Main -- everything below only runs in the main process
 #########################################################################
 
 if __name__ == '__main__':
@@ -392,7 +294,9 @@ if __name__ == '__main__':
         v2.RandomHorizontalFlip(p=0.5),
         v2.RandomVerticalFlip(p=0.5),
         v2.RandomRotation(degrees=15),
-        v2.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.2, hue=0.05),
+        # Gentle photometric jitter only: morph identity is largely defined by
+        # color, so hue shifts (and strong saturation shifts) destroy the label.
+        v2.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.1, hue=0.0),
         v2.RandomAffine(degrees=0, translate=(0.1, 0.1)),
         v2.GaussianBlur(kernel_size=3, sigma=(0.1, 2.0)),
         v2.ToDtype(torch.float32, scale=True),
@@ -422,8 +326,25 @@ if __name__ == '__main__':
                                       indices=valid_sub_idx, transform=eval_transform)
     print(f'Train size: {len(train_dataset)}, Valid size: {len(valid_dataset)}')
 
+    # --- Multi-label weighted sampling: oversample images carrying rare genes ---
+    # Per-image weight = inverse frequency of the rarest positive gene in the image;
+    # all-negative rows get the minimum weight so they are not over-drawn.
+    train_labels_np = train_df.iloc[train_sub_idx, 7:].values.astype(np.float32)
+    class_pos_counts = np.clip(train_labels_np.sum(axis=0), 1.0, None)
+    class_inv_freq = 1.0 / class_pos_counts
+    sample_weights = np.where(
+        train_labels_np.sum(axis=1) > 0,
+        (train_labels_np * class_inv_freq).max(axis=1),
+        class_inv_freq.min(),
+    )
+    train_sampler = WeightedRandomSampler(
+        weights=torch.as_tensor(sample_weights, dtype=torch.double),
+        num_samples=len(train_dataset),
+        replacement=True,
+    )
+
     print(f'Number of workers: {NUM_WORKERS}')
-    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True,
+    train_loader = DataLoader(train_dataset, batch_size=BATCH_SIZE, sampler=train_sampler,
                               num_workers=NUM_WORKERS, pin_memory=True, drop_last=True,
                               persistent_workers=True, prefetch_factor=PREFETCH_FACTOR)
     valid_loader = DataLoader(valid_dataset, batch_size=BATCH_SIZE, shuffle=False,
@@ -432,60 +353,43 @@ if __name__ == '__main__':
 
     print(f'Saving as version: {SAVE_AS_VERSION}')
 
-    # --- Model ---
-    efficientnet = models.efficientnet_v2_l(weights='EfficientNet_V2_L_Weights.DEFAULT')
-    num_labels = len(clean_possible_genes)
-
-    new_layers = nn.Sequential(
-        nn.LazyLinear(2048),
+    # --- Model: timm EfficientNetV2-L, ImageNet-21k pretrained then in1k fine-tuned ---
+    efficientnet = timm.create_model(MODEL_NAME, pretrained=True, num_classes=num_labels)
+    efficientnet.classifier = nn.Sequential(
+        nn.Linear(efficientnet.num_features, 2048),
         nn.BatchNorm1d(2048),
         nn.ReLU(),
         nn.Dropout(0.5),
-        nn.LazyLinear(num_labels)
+        nn.Linear(2048, num_labels)
     )
-    efficientnet.classifier = new_layers
     efficientnet.to(device)
-
-    # Materialize LazyLinear params (required before AveragedModel deepcopy + torch.compile)
-    efficientnet.eval()
-    with torch.no_grad():
-        _dummy = torch.zeros(2, 3, IMAGE_SIZE, IMAGE_SIZE, device=device)
-        _ = efficientnet(_dummy)
-    print(f'Lazy materialized -- classifier[0].weight: {efficientnet.classifier[0].weight.shape}')
 
     if USE_CHANNELS_LAST:
         efficientnet = efficientnet.to(memory_format=torch.channels_last)
 
-    if USE_GRAD_CKPT:
-        efficientnet = _enable_grad_ckpt(efficientnet, segments=GRAD_CKPT_SEGMENTS)
-
     # EMA wraps the uncompiled model so AveragedModel.deepcopy is clean.
-    # The class-level _forward_impl on _GradCkptForwardMixin survives deepcopy:
-    # ema_model.module.__class__ inherits the mixin, so its forward correctly
-    # resolves self.features / self.avgpool / self.classifier to its own submodules.
+    # use_buffers=True is essential: without it BN running stats in the EMA copy
+    # stay frozen at their init values, making EMA validation (and therefore early
+    # stopping + best-epoch selection) meaningless.
     ema_model = AveragedModel(
         efficientnet,
-        avg_fn=lambda avg, new, num: EMA_DECAY * avg + (1.0 - EMA_DECAY) * new,
+        multi_avg_fn=get_ema_multi_avg_fn(EMA_DECAY),
+        use_buffers=True,
     )
 
     if USE_COMPILE:
         efficientnet = torch.compile(efficientnet, mode=COMPILE_MODE)
 
-    # --- Per-class alpha from inverse frequency ---
-    pos_counts = train_df.iloc[:, 7:].sum(axis=0).values.astype(np.float32)
-    pos_counts = np.clip(pos_counts, 1.0, None)
-    inv_freq = 1.0 / pos_counts
-    alpha_per_class = torch.tensor(inv_freq / inv_freq.sum() * len(inv_freq), dtype=torch.float32)
-    print(f'Per-class alpha range: [{alpha_per_class.min():.3f}, {alpha_per_class.max():.3f}]')
-
-    criterion = AsymmetricLoss(gamma_neg=4.0, gamma_pos=0.0, clip=0.05, alpha=alpha_per_class)
+    # Imbalance is handled by the weighted sampler + ASL's asymmetric focusing;
+    # no per-class alpha on top (double-correcting hurts calibration).
+    criterion = AsymmetricLoss(gamma_neg=4.0, gamma_pos=0.0, clip=0.05)
 
     # =====================================================
     # Phase 1: Freeze backbone, train classifier head only
     # =====================================================
     print('\n=== Phase 1: Training classifier head (backbone frozen) ===')
     underlying = efficientnet._orig_mod if USE_COMPILE else efficientnet
-    for param in underlying.features.parameters():
+    for param in underlying.parameters():
         param.requires_grad = False
     for param in underlying.classifier.parameters():
         param.requires_grad = True
@@ -505,7 +409,7 @@ if __name__ == '__main__':
 
     best_live_mAP = 0.0
     best_ema_mAP = 0.0
-    best_ema_epoch = -1
+    best_combined_mAP = 0.0
     patience_counter = 0
 
     for epoch in range(1, HEAD_WARMUP_EPOCHS + 1):
@@ -540,12 +444,12 @@ if __name__ == '__main__':
         train_loss = train_loss / max(n_seen, 1)
 
         # Validation -- live + EMA
-        valid_loss, valid_mAP, _ = evaluate(
+        valid_loss, valid_mAP, _, _ = evaluate(
             efficientnet, valid_loader, device, num_labels, criterion,
             autocast_dtype=AUTOCAST_DTYPE, tta_hflip=False,
             channels_last=USE_CHANNELS_LAST,
         )
-        ema_valid_loss, ema_valid_mAP, _ = evaluate(
+        ema_valid_loss, ema_valid_mAP, _, _ = evaluate(
             ema_model, valid_loader, device, num_labels, criterion,
             autocast_dtype=AUTOCAST_DTYPE, tta_hflip=False,
             channels_last=USE_CHANNELS_LAST,
@@ -582,14 +486,15 @@ if __name__ == '__main__':
             with fs.open(f'{GCS_MODELS}/model_v{SAVE_AS_VERSION}_epoch{epoch}.pt', 'wb') as f:
                 torch.save(checkpoint, f)
 
-        if ema_valid_mAP > best_ema_mAP:
-            best_ema_mAP = ema_valid_mAP
-            best_ema_epoch = epoch
+        best_live_mAP = max(best_live_mAP, valid_mAP)
+        best_ema_mAP = max(best_ema_mAP, ema_valid_mAP)
+        # Patience keys off the better of live/EMA so a lagging EMA can't
+        # kill a still-improving run.
+        if max(valid_mAP, ema_valid_mAP) > best_combined_mAP:
+            best_combined_mAP = max(valid_mAP, ema_valid_mAP)
             patience_counter = 0
         else:
             patience_counter += 1
-        if valid_mAP > best_live_mAP:
-            best_live_mAP = valid_mAP
 
     # =====================================================
     # Phase 2: Unfreeze all, discriminative learning rates
@@ -599,12 +504,25 @@ if __name__ == '__main__':
     for param in underlying.parameters():
         param.requires_grad = True
 
+    # Grad checkpointing only pays off once backbone activations need grads;
+    # in Phase 1 the frozen backbone stores no activations anyway.
+    if USE_GRAD_CKPT:
+        underlying.set_grad_checkpointing(True)
+
     p_low_groups = build_param_groups(
-        underlying.features[:4].named_parameters(),
+        itertools.chain(
+            underlying.conv_stem.named_parameters(),
+            underlying.bn1.named_parameters(),
+            underlying.blocks[:3].named_parameters(),
+        ),
         lr=LEARNING_RATE * 0.1,
     )
     p_mid_groups = build_param_groups(
-        underlying.features[4:].named_parameters(),
+        itertools.chain(
+            underlying.blocks[3:].named_parameters(),
+            underlying.conv_head.named_parameters(),
+            underlying.bn2.named_parameters(),
+        ),
         lr=LEARNING_RATE * 0.5,
     )
     p_head_groups = build_param_groups(
@@ -658,12 +576,12 @@ if __name__ == '__main__':
         train_loss = train_loss / max(n_seen, 1)
 
         # Validation -- live + EMA
-        valid_loss, valid_mAP, _ = evaluate(
+        valid_loss, valid_mAP, _, _ = evaluate(
             efficientnet, valid_loader, device, num_labels, criterion,
             autocast_dtype=AUTOCAST_DTYPE, tta_hflip=False,
             channels_last=USE_CHANNELS_LAST,
         )
-        ema_valid_loss, ema_valid_mAP, _ = evaluate(
+        ema_valid_loss, ema_valid_mAP, _, _ = evaluate(
             ema_model, valid_loader, device, num_labels, criterion,
             autocast_dtype=AUTOCAST_DTYPE, tta_hflip=False,
             channels_last=USE_CHANNELS_LAST,
@@ -704,18 +622,17 @@ if __name__ == '__main__':
             with fs.open(f'{GCS_MODELS}/model_v{SAVE_AS_VERSION}_epoch{epoch}.pt', 'wb') as f:
                 torch.save(checkpoint, f)
 
-        if ema_valid_mAP > best_ema_mAP:
-            best_ema_mAP = ema_valid_mAP
-            best_ema_epoch = epoch
+        best_live_mAP = max(best_live_mAP, valid_mAP)
+        best_ema_mAP = max(best_ema_mAP, ema_valid_mAP)
+        if max(valid_mAP, ema_valid_mAP) > best_combined_mAP:
+            best_combined_mAP = max(valid_mAP, ema_valid_mAP)
             patience_counter = 0
         else:
             patience_counter += 1
             if patience_counter >= EARLY_STOPPING_PATIENCE:
                 print(f'Early stopping triggered after {EARLY_STOPPING_PATIENCE} '
-                      f'epochs without EMA mAP improvement.')
+                      f'epochs without live or EMA mAP improvement.')
                 break
-        if valid_mAP > best_live_mAP:
-            best_live_mAP = valid_mAP
 
         with fs.open(
             f'{GCS_RESULTS}/version{SAVE_AS_VERSION}_ImageSize{IMAGE_SIZE}_LR{LEARNING_RATE}.csv',
@@ -736,14 +653,12 @@ if __name__ == '__main__':
         best_checkpoint = torch.load(f, map_location=device)
 
     # Rebuild fresh, uncompiled, no-grad-ckpt model and load EMA weights.
-    final_model = models.efficientnet_v2_l(weights=None)
+    final_model = timm.create_model(MODEL_NAME, pretrained=False, num_classes=num_labels)
     final_model.classifier = nn.Sequential(
-        nn.LazyLinear(2048), nn.BatchNorm1d(2048), nn.ReLU(),
-        nn.Dropout(0.5), nn.LazyLinear(num_labels)
+        nn.Linear(final_model.num_features, 2048), nn.BatchNorm1d(2048), nn.ReLU(),
+        nn.Dropout(0.5), nn.Linear(2048, num_labels)
     )
     final_model.to(device)
-    with torch.no_grad():
-        _ = final_model(torch.zeros(2, 3, IMAGE_SIZE, IMAGE_SIZE, device=device))
     final_model.load_state_dict(best_checkpoint['ema_state_dict'])
     if USE_CHANNELS_LAST:
         final_model = final_model.to(memory_format=torch.channels_last)
@@ -765,7 +680,7 @@ if __name__ == '__main__':
     test_loader = DataLoader(test_dataset, batch_size=BATCH_SIZE, shuffle=False,
                              num_workers=NUM_WORKERS, pin_memory=True)
 
-    test_loss, test_mAP, test_class_APs = evaluate(
+    test_loss, test_mAP, test_class_APs, test_kept_classes = evaluate(
         final_model, test_loader, device, num_labels, criterion,
         autocast_dtype=AUTOCAST_DTYPE, tta_hflip=TTA_HFLIP_FINAL,
         channels_last=USE_CHANNELS_LAST,
@@ -773,12 +688,12 @@ if __name__ == '__main__':
     print(f'\nTest set mAP (EMA + TTA): {test_mAP:.4f}')
     print(f'Test Loss: {test_loss:.6f}')
     print('\nPer-class Average Precision:')
-    for gene, ap in zip(clean_possible_genes, test_class_APs):
-        print(f'  {gene}: {ap:.4f}')
+    for class_idx, ap in zip(test_kept_classes, test_class_APs):
+        print(f'  {clean_possible_genes[class_idx]}: {ap:.4f}')
 
     # --- Per-class threshold optimization on validation set (TTA-averaged) ---
     print('\n=== Optimizing per-class thresholds on validation set ===')
-    from sklearn.metrics import f1_score, classification_report
+    from sklearn.metrics import classification_report, precision_recall_curve
 
     final_model.eval()
     all_val_preds, all_val_targets = [], []
@@ -804,15 +719,21 @@ if __name__ == '__main__':
 
     optimal_thresholds = []
     for i in range(num_labels):
-        best_thresh, best_f1 = 0.5, 0.0
-        for thresh in np.arange(0.1, 0.91, 0.05):
-            preds_binary = (all_val_preds[:, i] >= thresh).astype(float)
-            f1 = f1_score(all_val_targets[:, i], preds_binary, zero_division=0)
-            if f1 > best_f1:
-                best_f1 = f1
-                best_thresh = thresh
+        targets_i = all_val_targets[:, i]
+        preds_i = all_val_preds[:, i]
+        if targets_i.sum() == 0:
+            optimal_thresholds.append(0.5)
+            print(f'  {clean_possible_genes[i]}: no positives in val, default threshold 0.5')
+            continue
+        # Exact F1-maximizing threshold from the PR curve; clipped so a handful
+        # of val positives can't push a class to a degenerate cutoff.
+        precision, recall, thresholds = precision_recall_curve(targets_i, preds_i)
+        f1 = 2 * precision * recall / np.clip(precision + recall, 1e-10, None)
+        best_idx = int(np.argmax(f1[:-1]))
+        best_thresh = float(np.clip(thresholds[best_idx], 0.05, 0.95))
+        best_f1 = float(f1[best_idx])
         optimal_thresholds.append(best_thresh)
-        print(f'  {clean_possible_genes[i]}: threshold={best_thresh:.2f}, val F1={best_f1:.4f}')
+        print(f'  {clean_possible_genes[i]}: threshold={best_thresh:.4f}, val F1={best_f1:.4f}')
 
     thresholds_dict = {gene: thresh for gene, thresh in zip(clean_possible_genes, optimal_thresholds)}
     thresholds_path = f'{GCS_RESULTS}/optimal_thresholds_v{SAVE_AS_VERSION}.json'

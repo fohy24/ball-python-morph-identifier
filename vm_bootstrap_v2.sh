@@ -47,7 +47,7 @@ rm -f "$MNT/smoke.py" "$MNT/smoke.log" "$MNT/train.log"
 PIP=""; for c in /opt/conda/bin/pip pip3 pip; do command -v "$c" >/dev/null && { PIP="$c"; break; }; done
 [ -n "$PIP" ] || { echo "FATAL: no pip"; exit 1; }
 echo "Using $PIP"
-"$PIP" install --upgrade --quiet gcsfs pandas scikit-learn tqdm pyarrow matplotlib
+"$PIP" install --upgrade --quiet gcsfs pandas scikit-learn tqdm pyarrow matplotlib timm
 
 # 8. Sanity checks (BF16 + compute capability matter for v2)
 echo "=== Sanity checks ==="

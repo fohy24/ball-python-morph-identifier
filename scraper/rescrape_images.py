@@ -92,28 +92,18 @@ def get_pic_url(soup):
     return pic_urls
 
 
-def get_gene(soup):
-    """Extract morph names from MUI Chip links on a morphmarket listing page.
+# Containers/sections that hold *other* animals' trait chips (parents/lineage,
+# clutchmates, related/recommended listings) and MUST be excluded by get_gene.
+NON_ANIMAL_SECTION_RE = re.compile(
+    r"(lineage|parent|sire|dam|clutch|similar|related|recommend|otherListings|moreFrom)",
+    re.IGNORECASE,
+)
+LISTING_LINK_HREF_RE = re.compile(r"/c/reptiles/pythons/ball-pythons/\d+")
 
-    Each trait is rendered as:
-        <a href="/all/c/reptiles/pythons/ball-pythons/trait/<slug>">
-          <span class="MuiChip-root ...">
-            <span class="MuiChip-label chipLabel--<hash> ...">Display Name</span>
-          </span>
-        </a>
 
-    We collect every distinct chip-label text in document order. The href slug
-    is URL-encoded and not always 1:1 with the displayed text (e.g. slug
-    `pos%20het%20hypo` displays as `66% Het Hypo`), so we trust the visible
-    text — that's what `data_cleaning.ipynb` will match against the morph
-    vocabulary.
-
-    Returns a Python list (e.g. ['Black Pastel', 'Champagne', 'Het Desert
-    Ghost', '66% Het Hypo']). Empty list when no chips are found (typically
-    sold/inactive listings).
-    """
+def _extract_chip_texts(container) -> list[str]:
     out, seen = [], set()
-    for a in soup.find_all("a", href=TRAIT_LINK_HREF_RE):
+    for a in container.find_all("a", href=TRAIT_LINK_HREF_RE):
         chip = a.find("span", class_=CHIP_LABEL_CLASS_RE)
         if not chip:
             continue
@@ -122,6 +112,82 @@ def get_gene(soup):
             seen.add(text)
             out.append(text)
     return out
+
+
+def _has_excluded_ancestor(tag) -> bool:
+    for parent in tag.parents:
+        if parent is None or parent.name in ("[document]", "html", "body"):
+            break
+        classes = " ".join(parent.get("class") or [])
+        el_id = str(parent.get("id") or "")
+        aria = str(parent.get("aria-label") or "")
+        if NON_ANIMAL_SECTION_RE.search(f"{classes} {el_id} {aria}"):
+            return True
+    return False
+
+
+def get_gene(soup):
+    """Extract morph names strictly from THIS listing's own trait container.
+
+    MorphMarket listing pages also render trait chips in Sire/Dam (parent)
+    lineage cards and similar-listing sidebars using the exact same
+    `/trait/<slug>` + `chipLabel--<hash>` markup. Scanning the whole `soup`
+    leaks parent morphs into the baby's label set.
+
+    Scoping strategy (in priority order):
+      1. The `labelValueContainer--*` row whose `<b>` label is "Traits" / "Trait"
+         (mirrors `get_sex` and `get_birth`).
+      2. The first non-lineage/non-related trait chip's enclosing chip-list
+         container (walking up only while siblings are trait links and no
+         parent/related listing links or lineage headers appear).
+    """
+    # Strategy 1: authoritative "Traits:" labelValueContainer
+    for div in soup.find_all("div", class_=LABEL_VAL_CONTAINER_RE):
+        b = div.find("b", string=lambda s: s and s.strip().rstrip(":").lower() in ("traits", "trait"))
+        if b:
+            traits = _extract_chip_texts(div)
+            if traits:
+                return traits
+
+    # Strategy 2: scope to the single chip-group container of the first
+    # trait chip outside any lineage/parent/related section.
+    first_chip_link = None
+    for a in soup.find_all("a", href=TRAIT_LINK_HREF_RE):
+        if not a.find("span", class_=CHIP_LABEL_CLASS_RE):
+            continue
+        if _has_excluded_ancestor(a):
+            continue
+        first_chip_link = a
+        break
+
+    if first_chip_link is None:
+        return []
+
+    # Climb at most 2 levels to capture sibling chips in the same flex/list
+    # wrapper, stopping before crossing into a broader card that links to
+    # other listings (Sire/Dam/Similar) or matches an excluded section.
+    scope = first_chip_link.parent
+    for _ in range(2):
+        parent = scope.parent if scope is not None else None
+        if parent is None or parent.name in ("[document]", "html", "body", "main", "section"):
+            break
+        classes = " ".join(parent.get("class") or [])
+        el_id = str(parent.get("id") or "")
+        if NON_ANIMAL_SECTION_RE.search(f"{classes} {el_id}"):
+            break
+        # Stop if climbing would pull in links to other animal listings (e.g. parent cards)
+        if parent.find("a", href=LISTING_LINK_HREF_RE) is not None:
+            break
+        # Stop if climbing pulls in unrelated headings (e.g. "Lineage", "Sire", "Dam")
+        if parent.find(["h1", "h2", "h3", "h4"]) is not None:
+            break
+        # Only climb if the parent actually adds more trait chips (e.g. each chip wrapped in a div/li)
+        if len(parent.find_all("a", href=TRAIT_LINK_HREF_RE)) > len(scope.find_all("a", href=TRAIT_LINK_HREF_RE)):
+            scope = parent
+        else:
+            break
+
+    return _extract_chip_texts(scope)
 
 
 def get_origin(soup):
