@@ -3,12 +3,28 @@
 Automatically loads either legacy v1/v2 torchvision checkpoints or v3+ timm
 checkpoints via `src.model.load_model_from_checkpoint`, applying the exact
 normalization, image size, crop mode, and EMA/live weights that match the
-checkpoint's optimized thresholds.
+checkpoint's optimized thresholds. Supports Hugging Face ZeroGPU, dedicated
+CUDA GPUs, and CPU execution seamlessly.
 """
 from __future__ import annotations
 
 import json
 import os
+
+class _DummySpaces:
+    @staticmethod
+    def GPU(duration: int = 60):
+        def _wrap(fn):
+            return fn
+
+        return _wrap
+
+
+# Must be imported before torch on Hugging Face ZeroGPU Spaces
+try:
+    import spaces
+except ImportError:
+    spaces = _DummySpaces()
 
 import gradio as gr
 import torch
@@ -19,15 +35,16 @@ from src.model import load_model_from_checkpoint
 from src.transforms import get_eval_transform, predict_probs_tta
 
 USE_OPTIMIZED_THRESHOLD = True
-TTA_MODE = os.getenv("TTA_MODE", "hflip")  # "none", "hflip", or "hvflip"
+# Optional override ("none", "hflip", "hvflip"); defaults to "hvflip" on GPU
+# (matching v3 threshold tuning) and "hflip" on CPU for faster latency.
+TTA_MODE_ENV = os.getenv("TTA_MODE")
 
 REPO_ID = os.getenv("HF_REPO_ID", "samfhy/morphmarket_model")
-MODEL_FILENAME = os.getenv("MODEL_FILENAME", "model_v2_epoch26.pt")
-THRESHOLDS_FILENAME = os.getenv("THRESHOLDS_FILENAME", "optimal_thresholds_v2.json")
+MODEL_FILENAME = os.getenv("MODEL_FILENAME", "v3_convnext_large_best.pt")
+THRESHOLDS_FILENAME = os.getenv("THRESHOLDS_FILENAME", "v3_convnext_large_thresholds.json")
 LOCAL_MODEL_PATH = os.getenv("LOCAL_MODEL_PATH")
 LOCAL_THRESHOLDS_PATH = os.getenv("LOCAL_THRESHOLDS_PATH")
 
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 hf_token = os.getenv("HF_TOKEN") or os.getenv("HF_token")
 
 model_path = LOCAL_MODEL_PATH or hf_hub_download(
@@ -37,9 +54,10 @@ thresholds_path = LOCAL_THRESHOLDS_PATH or hf_hub_download(
     repo_id=REPO_ID, filename=THRESHOLDS_FILENAME, token=hf_token
 )
 
-# `weights="auto"` loads ema_state_dict on legacy v2 checkpoints (matching
-# optimal_thresholds_v2.json) and model_state_dict on v3+ best.pt checkpoints.
-model, meta = load_model_from_checkpoint(model_path, device=device, weights="auto")
+# Load weights on CPU at module scope so ZeroGPU's CPU-only main process never
+# initializes CUDA during startup. Inside predict(), the model is moved to the
+# active GPU device once per worker.
+model, meta = load_model_from_checkpoint(model_path, device="cpu", weights="auto")
 labels: list[str] = meta["labels"]
 
 with open(thresholds_path, "r", encoding="utf-8") as f:
@@ -53,17 +71,11 @@ eval_transform = get_eval_transform(
 )
 
 
-def _predict_single(img: Image.Image) -> torch.Tensor:
-    tensor = eval_transform(img.convert("RGB")).unsqueeze(0).to(device)
-    with torch.no_grad():
-        _, probs = predict_probs_tta(model, tensor, tta_mode=TTA_MODE)
-    return probs.squeeze(0).cpu()
-
-
+@spaces.GPU(duration=30)
 def predict(img: Image.Image | None, extra_files: list | None = None) -> dict[str, float]:
     images: list[Image.Image] = []
     if img is not None:
-        images.append(img)
+        images.append(img.convert("RGB"))
     if extra_files:
         for fobj in extra_files:
             path = fobj if isinstance(fobj, str) else getattr(fobj, "name", None)
@@ -73,9 +85,25 @@ def predict(img: Image.Image | None, extra_files: list | None = None) -> dict[st
     if not images:
         return {}
 
+    run_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if next(model.parameters()).device != run_device:
+        model.to(run_device)
+
+    tta_mode = TTA_MODE_ENV or ("hvflip" if run_device.type == "cuda" else "hflip")
+    batch = torch.stack([eval_transform(im) for im in images], dim=0).to(
+        run_device, non_blocking=(run_device.type == "cuda")
+    )
+
+    with torch.inference_mode():
+        if run_device.type == "cuda":
+            amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            with torch.autocast("cuda", dtype=amp_dtype):
+                _, probs = predict_probs_tta(model, batch, tta_mode=tta_mode)
+        else:
+            _, probs = predict_probs_tta(model, batch, tta_mode=tta_mode)
+
     # Average probabilities across all uploaded angles of the same snake
-    probs_stack = torch.stack([_predict_single(im) for im in images], dim=0)
-    predicted_probs = probs_stack.mean(dim=0).tolist()
+    predicted_probs = probs.mean(dim=0).cpu().tolist()
 
     prediction_dict: dict[str, float] = {}
     for i, label in enumerate(labels):
