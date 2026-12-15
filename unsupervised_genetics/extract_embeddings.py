@@ -199,7 +199,7 @@ def extract_dinov2(
         num_classes=0,
         img_size=image_size,
         dynamic_img_size=True,
-    ).to(device).eval()
+    ).float().to(device).eval()
 
     data_cfg = timm.data.resolve_model_data_config(model)
     mean = tuple(data_cfg["mean"])
@@ -302,7 +302,7 @@ def extract_bioclip(
     if model is None:
         raise RuntimeError(f"Failed to load BioCLIP ({model_id} / {fallback_model_id}).")
 
-    model = model.to(device).eval()
+    model = model.float().to(device).eval()
     # Read target resolution and normalization from open_clip visual model
     img_size = getattr(model.visual, "image_size", 224)
     if isinstance(img_size, (tuple, list)):
@@ -514,6 +514,7 @@ def extract_v3_reference(
     amp_dtype = torch.bfloat16 if (device.type == "cuda" and torch.cuda.is_bf16_supported()) else torch.float16
     print(f"\n=== Extracting Supervised v3 Reference ({ckpt_path}) ===", flush=True)
     model, meta = load_model_from_checkpoint(ckpt_path, device=device)
+    model = model.float().eval()
     image_size = int(meta["image_size"])
     mean = tuple(meta["norm_mean"])
     std = tuple(meta["norm_std"])
@@ -593,7 +594,7 @@ def main() -> None:
     args = p.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
-    manifest = pd.read_csv(args.manifest, dtype={"index": str, "listing_id": str})
+    manifest = pd.read_csv(args.manifest, dtype={"index": str, "listing_id": str}, low_memory=False)
     img_ids = manifest["index"].to_numpy(dtype=str)
     mask_meta = pd.read_parquet(os.path.join(args.mask_dir, "mask_metadata.parquet"))
     chunks_dir = os.path.join(args.mask_dir, "mask_chunks")

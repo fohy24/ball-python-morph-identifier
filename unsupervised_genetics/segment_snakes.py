@@ -147,7 +147,8 @@ def load_birefnet(model_id: str, fallback_model_id: str, device: torch.device):
         try:
             print(f"Loading segmentation model: {mid} ...", flush=True)
             model = AutoModelForImageSegmentation.from_pretrained(mid, trust_remote_code=True)
-            model.to(device).eval()
+            # Keep weights/BN params in FP32 so autocast(bf16/fp16) never hits Half-vs-Float BN mismatch
+            model = model.float().to(device).eval()
             print(f"Loaded {mid} successfully.", flush=True)
             return model, mid
         except Exception as exc:
@@ -281,7 +282,7 @@ def main() -> None:
     chunks_dir = os.path.join(args.out_dir, "mask_chunks")
     os.makedirs(chunks_dir, exist_ok=True)
 
-    manifest = pd.read_csv(args.manifest, dtype={"index": str, "listing_id": str})
+    manifest = pd.read_csv(args.manifest, dtype={"index": str, "listing_id": str}, low_memory=False)
     img_ids = manifest["index"].to_numpy(dtype=str)
     n_total = len(img_ids)
     n_chunks = math.ceil(n_total / args.chunk_size)

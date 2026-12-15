@@ -1079,7 +1079,7 @@ def main() -> None:
 
     os.makedirs(args.out_dir, exist_ok=True)
     ref = MorphGeneticsReference(args.metadata)
-    manifest = pd.read_csv(args.manifest, dtype={"index": str, "listing_id": str})
+    manifest = pd.read_csv(args.manifest, dtype={"index": str, "listing_id": str}, low_memory=False)
     morph_names = [c for c in manifest.columns if c in ref.morphs]
     print(f"Loaded manifest: {len(manifest):,} images | {manifest['listing_id'].nunique():,} listings | {len(morph_names)} morphs", flush=True)
 
