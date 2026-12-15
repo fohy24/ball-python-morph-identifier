@@ -1,0 +1,2382 @@
+{
+  "schema_version": 1,
+  "generated_utc": "2026-12-15T00:23:26Z",
+  "species": "Python regius",
+  "taxon_id": 51751,
+  "reference_genome_assembly": "GCA_062034297.1",
+  "sources": [
+    "NCBI Entrez Protein (Python regius / congeneric RefSeq Python bivittatus)",
+    "STRING v12 functional protein association network (Danio rerio 7955 & Homo sapiens 9606)",
+    "MyGene.info / Gene Ontology annotations (Danio rerio 7955 & Homo sapiens 9606)",
+    "OMIA (Online Mendelian Inheritance in Animals) - Python regius (51751)",
+    "Brown et al. (2022) PLOS ONE; Dao et al. (2023) G3 (jkad211); Lederer et al. (2023) microPub Biol; Garcia-Elfring et al. (2023) Current Biology, (2024/25) Pigment Cell Melanoma Res, (2025) Animal Genetics",
+    "MorphMarket Morphpedia & Rare Genetics Inc. confirmed Mendelian allelic complexes"
+  ],
+  "pathway_hierarchy": {
+    "wild_type": {
+      "super_pathway": "wild_type",
+      "cell_type": "all_intact"
+    },
+    "melanin_synthesis": {
+      "super_pathway": "melanophore_melanin",
+      "cell_type": "melanophore"
+    },
+    "melanosome_transport": {
+      "super_pathway": "melanophore_melanin",
+      "cell_type": "melanophore"
+    },
+    "neural_crest_chromatophore": {
+      "super_pathway": "chromatophore_development",
+      "cell_type": "neural_crest_multi"
+    },
+    "putative_neural_crest_leucism": {
+      "super_pathway": "chromatophore_development",
+      "cell_type": "neural_crest_multi"
+    },
+    "pattern_gpcr_signaling": {
+      "super_pathway": "pattern_signaling",
+      "cell_type": "melanophore_xanthophore"
+    },
+    "pterin_xanthophore_synthesis": {
+      "super_pathway": "xanthophore_pterin",
+      "cell_type": "xanthophore"
+    },
+    "unmapped": {
+      "super_pathway": "unmapped",
+      "cell_type": "unmapped"
+    }
+  },
+  "confirmed_allelic_complexes": {
+    "EDNRB2_Yellowbelly": {
+      "members_in_top37": [
+        "Yellow Belly",
+        "Gravel",
+        "Asphalt"
+      ],
+      "mapped_gene": "EDNRB2",
+      "notes": "Sequenced allelic series (Dao et al. 2023)."
+    },
+    "BEL_BlueEyedLeucistic": {
+      "members_in_top37": [
+        "Lesser",
+        "Butter",
+        "Mojave"
+      ],
+      "mapped_gene": null,
+      "notes": "Blue-Eyed Leucistic complex; Lesser and Butter are virtually identical alleles."
+    },
+    "Spider": {
+      "members_in_top37": [
+        "Spider",
+        "Spotnose",
+        "Black Head",
+        "Chocolate",
+        "Cypress"
+      ],
+      "mapped_gene": null,
+      "notes": "Proven allelic complex with strong phenotypic divergence / pleiotropy."
+    },
+    "8Ball_BlackPastel": {
+      "members_in_top37": [
+        "Black Pastel",
+        "Cinnamon"
+      ],
+      "mapped_gene": null,
+      "notes": "8-Ball dark complex; Enchi is independent and NOT part of this locus."
+    },
+    "BlEL_BlackEyedLeucistic": {
+      "members_in_top37": [
+        "Fire",
+        "Vanilla"
+      ],
+      "mapped_gene": null,
+      "notes": "Black-Eyed Leucistic complex (Fire + Vanilla = Vanilla Cream)."
+    },
+    "Pastel_Locus": {
+      "members_in_top37": [
+        "Pastel",
+        "Super Pastel"
+      ],
+      "mapped_gene": null,
+      "notes": "Single-locus dosage series (1 copy vs 2 copies)."
+    }
+  },
+  "exploratory_debated_pairs": [
+    {
+      "pair": [
+        "Mahogany",
+        "Stranger"
+      ],
+      "hypothesis": "Suspected/debated allelic relationship in Mahogany complex (unproven by molecular mapping)."
+    }
+  ],
+  "sequenced_genes": {
+    "TYR": {
+      "full_name": "Tyrosinase",
+      "pathway_group": "melanin_synthesis",
+      "pathway_description": "Rate-limiting enzyme in melanin biosynthesis (melanosome lumen; OCA1).",
+      "omia_id": "OMIA:000202-51751",
+      "citation": "Brown et al. (2022) PLOS ONE, doi:10.1371/journal.pone.0276376",
+      "variant_summary": "Missense and non-coding loss-of-function variants associated with Albino (plus Candy/Toffee alleles).",
+      "danio_symbol": "tyr",
+      "human_symbol": "TYR",
+      "protein": {
+        "accession": "XP_087996971.1",
+        "header": "XP_087996971.1 tyrosinase isoform X1 [Python bivittatus]",
+        "organism": "Python bivittatus",
+        "length_aa": 529,
+        "sequence": "MPLFSISIILGILPLGSSQFPRACANSDNLLRKECCPTWPGDGSPCGELSGRGSCREIRLSDAPLGPQFPFSGVDDRENWPAVFYNKTCECSGSFMGYNCGDCKFNFAGPNCTERKLQVRKDIFKLNTREHYQFLAYLNLAKHTTSRDFVIATGTYAQMNNGTTPMFQDTSVYDLFVWMHYYVSRDTLLGGTNVWRDIDFAHEAPGFLPWHRLFLLLWEHEIRKLTGNEDFTIPYWDWRDAEGCDICTDEYMGDRHPSKPNLLSPASFFSSWQVICSQSEEYNSRQELCNGTNEGPILRNPGNHDKGRTPRLPTSADVEFCLSLTQYETGSMDRMANFSFRNTLEGFASPSTAISNVSQSGLHNALHIYMNGSMSQVQGSANDPVFIPHHAFVDSIYEQWLRRHKPLREVYPEANAPIGHNREYYMVPFIPLYRNGEFFISSKELGYDYEYLLEPDASPFQAFFIPYLEQARQIWPWLVGAGVIGAIISMTISGLIKLGTRKKKRTSEETQPLLMEGENYQHITYQSHL"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0006585",
+            "term": "dopamine biosynthetic process from tyrosine"
+          },
+          {
+            "id": "GO:0030318",
+            "term": "melanocyte differentiation"
+          },
+          {
+            "id": "GO:0032438",
+            "term": "melanosome organization"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          },
+          {
+            "id": "GO:0048066",
+            "term": "developmental pigmentation"
+          },
+          {
+            "id": "GO:0048069",
+            "term": "eye pigmentation"
+          },
+          {
+            "id": "GO:0050935",
+            "term": "iridophore differentiation"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          },
+          {
+            "id": "GO:0033162",
+            "term": "melanosome membrane"
+          },
+          {
+            "id": "GO:0042470",
+            "term": "melanosome"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0004097",
+            "term": "catechol oxidase activity"
+          },
+          {
+            "id": "GO:0004503",
+            "term": "tyrosinase activity"
+          },
+          {
+            "id": "GO:0016491",
+            "term": "oxidoreductase activity"
+          },
+          {
+            "id": "GO:0042802",
+            "term": "identical protein binding"
+          }
+        ]
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0006583",
+            "term": "melanin biosynthetic process from tyrosine"
+          },
+          {
+            "id": "GO:0006726",
+            "term": "eye pigment biosynthetic process"
+          },
+          {
+            "id": "GO:0007601",
+            "term": "visual perception"
+          },
+          {
+            "id": "GO:0009411",
+            "term": "response to UV"
+          },
+          {
+            "id": "GO:0009637",
+            "term": "response to blue light"
+          },
+          {
+            "id": "GO:0033280",
+            "term": "response to vitamin D"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          },
+          {
+            "id": "GO:0048066",
+            "term": "developmental pigmentation"
+          },
+          {
+            "id": "GO:0048069",
+            "term": "eye pigmentation"
+          },
+          {
+            "id": "GO:0051591",
+            "term": "response to cAMP"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          },
+          {
+            "id": "GO:0005764",
+            "term": "lysosome"
+          },
+          {
+            "id": "GO:0005798",
+            "term": "Golgi-associated vesicle"
+          },
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          },
+          {
+            "id": "GO:0033162",
+            "term": "melanosome membrane"
+          },
+          {
+            "id": "GO:0042470",
+            "term": "melanosome"
+          },
+          {
+            "id": "GO:0048471",
+            "term": "perinuclear region of cytoplasm"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0004503",
+            "term": "tyrosinase activity"
+          },
+          {
+            "id": "GO:0005507",
+            "term": "copper ion binding"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0016491",
+            "term": "oxidoreductase activity"
+          },
+          {
+            "id": "GO:0042802",
+            "term": "identical protein binding"
+          },
+          {
+            "id": "GO:0042803",
+            "term": "protein homodimerization activity"
+          }
+        ]
+      }
+    },
+    "OCA2": {
+      "full_name": "OCA2 melanosomal transmembrane protein (P protein)",
+      "pathway_group": "melanin_synthesis",
+      "pathway_description": "Melanosomal chloride/pH regulator essential for tyrosinase activity and melanin synthesis (OCA2).",
+      "omia_id": "OMIA:000203-51751",
+      "citation": "Brown et al. (2022) PLOS ONE, doi:10.1371/journal.pone.0276376",
+      "variant_summary": "Genomic deletion associated with Lavender Albino.",
+      "danio_symbol": "oca2",
+      "human_symbol": "OCA2",
+      "protein": {
+        "accession": "XP_088000591.1",
+        "header": "XP_088000591.1 P protein [Python bivittatus]",
+        "organism": "Python bivittatus",
+        "length_aa": 858,
+        "sequence": "MEYGRQSTRFIWYLDHKDDGAIARKIDMALSQALDSQHMDVLGDGEAEPISCNVSKLKLLKEMVIGQGKSCQPYSSVAQEPGQCITLGKNFSPLTMQQRYHYTLPKFFNTRSEDSCFTEGTPLLKASTKGNGLKCTDVYNTDFITDDNSWENSSAEFEQRSQPGSEMTSLSRSASCSEKGEILDNFHVKFNLSKMRCCLKLLKVSCLFIFVVVCSILFSIHPENRTSWQMLAISPVDIYTVNFSSFSDSVLLKIELGGPFVAERQPKDYIVVQIGQIEDSSPKRKRQQQILYNWTLPLNLKKNEQVIMTRIFETMNRKETSISIQAFLQESEIIPLSVTHQYLHANVEAQVTIASVILAGVYVLIVFEIVHRTLAAMLGSLAALAALATIGDKPSLIKVVAWIDYETLALLFGMMLLVAIFSETGFFDYCAVKAYRLSRGRVWAMIIILCLIAAILSAFLDNVTTVLLFTPVTIRLCEVLNLDPRHVLIAEVIFTNIGGASTAIGDPPNVIIVSNQELRKLGLDFAAFTGHMFIGICLILLASFPFLRLLYWNKKLYNKEPSEIVELKHEIHVWKLTAQRINPASREETAVKCLLMQKVRTLEFLLRKKLKTFHRQISQEDKNWETNIQELQKKHRITDKLLLIKCLMVLGFVILMYFLNSFVPGVHLDLGWIAMLGAVWLLVLANIHDFEMILNRVEWATLLFFAALFVLMEALAHLHLIEYIGEQIALLIKVVPEDQRLTVAIILVLWVSALASSLIDNIPFTATMIPVLLNLSQDPEVNLPVKPLIFALAIGACLGGNGTLIGASANVVCAGIAEQHGYGFSFMEFFRLGFPMTIISCTIGMCYLLVAHVVLGWA"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0030318",
+            "term": "melanocyte differentiation"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          },
+          {
+            "id": "GO:0050935",
+            "term": "iridophore differentiation"
+          },
+          {
+            "id": "GO:0055085",
+            "term": "transmembrane transport"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          }
+        ],
+        "MF": []
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0006583",
+            "term": "melanin biosynthetic process from tyrosine"
+          },
+          {
+            "id": "GO:0030318",
+            "term": "melanocyte differentiation"
+          },
+          {
+            "id": "GO:0035646",
+            "term": "endosome to melanosome transport"
+          },
+          {
+            "id": "GO:0035752",
+            "term": "lysosomal lumen pH elevation"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0055085",
+            "term": "transmembrane transport"
+          },
+          {
+            "id": "GO:1902476",
+            "term": "chloride transmembrane transport"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005765",
+            "term": "lysosomal membrane"
+          },
+          {
+            "id": "GO:0005789",
+            "term": "endoplasmic reticulum membrane"
+          },
+          {
+            "id": "GO:0009986",
+            "term": "cell surface"
+          },
+          {
+            "id": "GO:0010008",
+            "term": "endosome membrane"
+          },
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          },
+          {
+            "id": "GO:0033162",
+            "term": "melanosome membrane"
+          },
+          {
+            "id": "GO:0042470",
+            "term": "melanosome"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0005254",
+            "term": "chloride channel activity"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0044877",
+            "term": "protein-containing complex binding"
+          }
+        ]
+      }
+    },
+    "TYRP1": {
+      "full_name": "Tyrosinase-related protein 1",
+      "pathway_group": "melanin_synthesis",
+      "pathway_description": "Melanogenic enzyme stabilizing tyrosinase and catalyzing DHICA oxidation (paralog of TYR; OCA3).",
+      "omia_id": "Brown_2022_TYRP1",
+      "citation": "Brown et al. (2022) PLOS ONE, doi:10.1371/journal.pone.0276376",
+      "variant_summary": "Missense variant (R305H) and putative exon 6-7 deletion associated with Ultramel.",
+      "danio_symbol": "tyrp1b",
+      "human_symbol": "TYRP1",
+      "protein": {
+        "accession": "XP_087986652.1",
+        "header": "XP_087986652.1 5,6-dihydroxyindole-2-carboxylic acid oxidase [Python bivittatus]",
+        "organism": "Python bivittatus",
+        "length_aa": 528,
+        "sequence": "MHLAILLLLLLEAVNAQFPRQCATVDVLIQGECCPDLSPVLVPGSDRCGSSSGRGQCVQVIADSRPHGPQYMHDGRDDREQWPLRFFNRTCQCNNKYYGYNCGSCRPGWTGPTCDQQIKIVRRNLLDLSSEERSRFLRVLQQAKTTMHPDFMIATRRREEIMGPDGNTPQFENVSIYNYFVWSHYYSVRKTYLGPGQQSFDGIDFSHEGPAFLTWHRYHLLQLERDIQDMLQDPFFALPYWNFATGRNTCDICTDDLMGSRSNFDGTLISPNSIFSQWRILCEAIEDYDALGTICNSTEGGPIRRNPAGNVARPMMQRLPEPQDVALCLAVGLFDTPPFYSNSADSFRNTVEGYSNPSGKYDPAVRSLHNLAHLFLNGTGGQTHLSPNDPIFVLLHTFTDAVFDEWLRRHNPDISTYPLENAPIGHNRQYNMVPFWPPVTNNEMFITAPENLGYSYEVQWPSQALHVTEIITIAIVAALILVAVIYAGASCVMYAKRQDELHQPLLTDHHLTYSDVCDSVLTPSQSDV"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0003406",
+            "term": "retinal pigment epithelium development"
+          },
+          {
+            "id": "GO:0030318",
+            "term": "melanocyte differentiation"
+          },
+          {
+            "id": "GO:0032438",
+            "term": "melanosome organization"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          },
+          {
+            "id": "GO:0048023",
+            "term": "positive regulation of melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0048066",
+            "term": "developmental pigmentation"
+          },
+          {
+            "id": "GO:0097066",
+            "term": "response to thyroid hormone"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0030659",
+            "term": "cytoplasmic vesicle membrane"
+          },
+          {
+            "id": "GO:0033162",
+            "term": "melanosome membrane"
+          },
+          {
+            "id": "GO:0042470",
+            "term": "melanosome"
+          },
+          {
+            "id": "GO:0098588",
+            "term": "bounding membrane of organelle"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0004503",
+            "term": "tyrosinase activity"
+          },
+          {
+            "id": "GO:0016491",
+            "term": "oxidoreductase activity"
+          }
+        ]
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0001654",
+            "term": "eye development"
+          },
+          {
+            "id": "GO:0030318",
+            "term": "melanocyte differentiation"
+          },
+          {
+            "id": "GO:0032438",
+            "term": "melanosome organization"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0048023",
+            "term": "positive regulation of melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0048069",
+            "term": "eye pigmentation"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          },
+          {
+            "id": "GO:0010008",
+            "term": "endosome membrane"
+          },
+          {
+            "id": "GO:0030659",
+            "term": "cytoplasmic vesicle membrane"
+          },
+          {
+            "id": "GO:0030669",
+            "term": "clathrin-coated endocytic vesicle membrane"
+          },
+          {
+            "id": "GO:0033162",
+            "term": "melanosome membrane"
+          },
+          {
+            "id": "GO:0042470",
+            "term": "melanosome"
+          },
+          {
+            "id": "GO:0097708",
+            "term": "intracellular vesicle"
+          },
+          {
+            "id": "GO:0098588",
+            "term": "bounding membrane of organelle"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0004097",
+            "term": "catechol oxidase activity"
+          },
+          {
+            "id": "GO:0004503",
+            "term": "tyrosinase activity"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0016491",
+            "term": "oxidoreductase activity"
+          },
+          {
+            "id": "GO:0042802",
+            "term": "identical protein binding"
+          },
+          {
+            "id": "GO:0042803",
+            "term": "protein homodimerization activity"
+          }
+        ]
+      }
+    },
+    "EDNRB2": {
+      "full_name": "Endothelin receptor type B2",
+      "pathway_group": "neural_crest_chromatophore",
+      "pathway_description": "G-protein-coupled endothelin receptor regulating neural-crest chromatophore migration and survival.",
+      "omia_id": "OMIA:002701-51751",
+      "genbank_nucleotide": "OP589186",
+      "citation": "Dao et al. (2023) G3: Genes|Genomes|Genetics (retracted & replaced Oct 2023 as EDNRB2, jkad211)",
+      "variant_summary": "Allelic series: Yellow Belly (frameshift), Spark/Specter (missense), Gravel/Asphalt (splice-donor).",
+      "ncbi_nuccore_cds_acc": "OP589186",
+      "danio_symbol": "ednrba",
+      "human_symbol": "EDNRB",
+      "protein": {
+        "accession": "OP589186",
+        "header": "lcl|OP589186.1_prot_UZC82026.1_1 [protein=EDNRB2] [protein_id=UZC82026.1] [location=join(26..499,690..802,1234..1438,1623..1772,2600..2733,3010..3118,3723..3866)] [gbkey=CDS]",
+        "organism": "Python regius",
+        "length_aa": 442,
+        "sequence": "MVWVFDLGFPMGSLLTALVLASCLILGVSSQTANSFKDSTIPLESLGQDQTYRILQAGIFPDLRVPSNKSKDFPGDPITQAPPAVMCTKPTEIREAFKYINTFVSCTIFIVGIIGNSTLLRIIYKNKCMRNGPNVLIASLALGDLFYILIALPINVYKLLAEDWPFGVQVCKLVPFIQKASVGITVLSLCALSIDRYRAVASWSRIQGIGIPMWKAVEVTFIWALAIILAIPEAIAFDLVKLNYREQIHWVCLLAPEQKSSFMMFYKDVKDWWLFGFYFCLPLACTGVFYSLMSCEMLSKSNGMRLALNDHMKRRREVAKTVFCLVVIFALCWLPLHLSRILKKTIYNPQDADRCELLSFLLVMDYFGINMASLNSCINPVALYFVSRKFKNCFQSCLCCWCQRPALSILPTDDKGSVGKWKANGQELDRSSSHLSNKCSSS"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0007165",
+            "term": "signal transduction"
+          },
+          {
+            "id": "GO:0007186",
+            "term": "G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0008015",
+            "term": "blood circulation"
+          },
+          {
+            "id": "GO:0008217",
+            "term": "regulation of blood pressure"
+          },
+          {
+            "id": "GO:0042310",
+            "term": "vasoconstriction"
+          },
+          {
+            "id": "GO:0048066",
+            "term": "developmental pigmentation"
+          },
+          {
+            "id": "GO:0048070",
+            "term": "regulation of developmental pigmentation"
+          },
+          {
+            "id": "GO:0048484",
+            "term": "enteric nervous system development"
+          },
+          {
+            "id": "GO:0050935",
+            "term": "iridophore differentiation"
+          },
+          {
+            "id": "GO:0086100",
+            "term": "endothelin receptor signaling pathway"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005886",
+            "term": "plasma membrane"
+          },
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0003676",
+            "term": "nucleic acid binding"
+          },
+          {
+            "id": "GO:0004930",
+            "term": "G protein-coupled receptor activity"
+          },
+          {
+            "id": "GO:0004962",
+            "term": "endothelin receptor activity"
+          }
+        ]
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0000122",
+            "term": "negative regulation of transcription by RNA polymerase II"
+          },
+          {
+            "id": "GO:0002001",
+            "term": "renin secretion into blood stream"
+          },
+          {
+            "id": "GO:0002027",
+            "term": "regulation of heart rate"
+          },
+          {
+            "id": "GO:0006182",
+            "term": "cGMP biosynthetic process"
+          },
+          {
+            "id": "GO:0007166",
+            "term": "cell surface receptor signaling pathway"
+          },
+          {
+            "id": "GO:0007186",
+            "term": "G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0007194",
+            "term": "negative regulation of adenylate cyclase activity"
+          },
+          {
+            "id": "GO:0007200",
+            "term": "phospholipase C-activating G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0007204",
+            "term": "positive regulation of cytosolic calcium ion concentration"
+          },
+          {
+            "id": "GO:0007399",
+            "term": "nervous system development"
+          },
+          {
+            "id": "GO:0008217",
+            "term": "regulation of blood pressure"
+          },
+          {
+            "id": "GO:0008284",
+            "term": "positive regulation of cell population proliferation"
+          },
+          {
+            "id": "GO:0010467",
+            "term": "gene expression"
+          },
+          {
+            "id": "GO:0014043",
+            "term": "negative regulation of neuron maturation"
+          },
+          {
+            "id": "GO:0014826",
+            "term": "vein smooth muscle contraction"
+          },
+          {
+            "id": "GO:0014829",
+            "term": "vascular associated smooth muscle contraction"
+          },
+          {
+            "id": "GO:0019722",
+            "term": "calcium-mediated signaling"
+          },
+          {
+            "id": "GO:0030318",
+            "term": "melanocyte differentiation"
+          },
+          {
+            "id": "GO:0031620",
+            "term": "regulation of fever generation"
+          },
+          {
+            "id": "GO:0032341",
+            "term": "aldosterone metabolic process"
+          },
+          {
+            "id": "GO:0032496",
+            "term": "response to lipopolysaccharide"
+          },
+          {
+            "id": "GO:0035645",
+            "term": "enteric smooth muscle cell differentiation"
+          },
+          {
+            "id": "GO:0035810",
+            "term": "positive regulation of urine volume"
+          },
+          {
+            "id": "GO:0035812",
+            "term": "renal sodium excretion"
+          },
+          {
+            "id": "GO:0042045",
+            "term": "epithelial fluid transport"
+          },
+          {
+            "id": "GO:0042310",
+            "term": "vasoconstriction"
+          },
+          {
+            "id": "GO:0042311",
+            "term": "vasodilation"
+          },
+          {
+            "id": "GO:0043066",
+            "term": "negative regulation of apoptotic process"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          },
+          {
+            "id": "GO:0048066",
+            "term": "developmental pigmentation"
+          },
+          {
+            "id": "GO:0048246",
+            "term": "macrophage chemotaxis"
+          },
+          {
+            "id": "GO:0048265",
+            "term": "response to pain"
+          },
+          {
+            "id": "GO:0048484",
+            "term": "enteric nervous system development"
+          },
+          {
+            "id": "GO:0050678",
+            "term": "regulation of epithelial cell proliferation"
+          },
+          {
+            "id": "GO:0051248",
+            "term": "negative regulation of protein metabolic process"
+          },
+          {
+            "id": "GO:0055078",
+            "term": "sodium ion homeostasis"
+          },
+          {
+            "id": "GO:0060070",
+            "term": "canonical Wnt signaling pathway"
+          },
+          {
+            "id": "GO:0060406",
+            "term": "positive regulation of penile erection"
+          },
+          {
+            "id": "GO:0070294",
+            "term": "renal sodium ion absorption"
+          },
+          {
+            "id": "GO:0070588",
+            "term": "calcium ion transmembrane transport"
+          },
+          {
+            "id": "GO:0071222",
+            "term": "cellular response to lipopolysaccharide"
+          },
+          {
+            "id": "GO:0086100",
+            "term": "endothelin receptor signaling pathway"
+          },
+          {
+            "id": "GO:0160093",
+            "term": "chordate pharynx development"
+          },
+          {
+            "id": "GO:1904383",
+            "term": "response to sodium phosphate"
+          },
+          {
+            "id": "GO:1990839",
+            "term": "response to endothelin"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005886",
+            "term": "plasma membrane"
+          },
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          },
+          {
+            "id": "GO:0031965",
+            "term": "nuclear membrane"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0004930",
+            "term": "G protein-coupled receptor activity"
+          },
+          {
+            "id": "GO:0004962",
+            "term": "endothelin receptor activity"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0017046",
+            "term": "peptide hormone binding"
+          },
+          {
+            "id": "GO:0031702",
+            "term": "type 1 angiotensin receptor binding"
+          }
+        ]
+      }
+    },
+    "MLPH": {
+      "full_name": "Melanophilin",
+      "pathway_group": "melanosome_transport",
+      "pathway_description": "Rab27a-Myosin Va adaptor protein mediating actin-dependent melanosome transport in melanophores.",
+      "omia_id": "OMIA:002758-51751",
+      "citation": "Lederer et al. (2023) microPublication Biology, doi:10.17912/micropub.biology.000896",
+      "variant_summary": "5-bp coding deletion frameshift associated with Hypo / Ghost (clear shed skin / melanin dilution).",
+      "danio_symbol": "mlpha",
+      "human_symbol": "MLPH",
+      "protein": {
+        "accession": "XP_025027542.1",
+        "header": "XP_025027542.1 melanophilin isoform X1 [Python bivittatus]",
+        "organism": "Python bivittatus",
+        "length_aa": 596,
+        "sequence": "MGKKLDLSRLTDEEAKHVWEVVQRDFDLRKKEEERLEELKDKIEKENTKREFLTNQSHLNETLCIHCLQPFKFLLNSKYQCLDCHLYVCKSCSQYNKKEQGWMCDPCRLSRIVKTGSLEWYYEHIRTRFKHFGSAKVMRSLYGRMSRGQQMTPTLLGPRGRVYSLPDVTSGYHLYRNDESEEGETSDDIDGAEAEHYARMRKTKRLLSVHPFDFETDSEYSAQSRRQSVQLSSGPGKEGFQSTEDFPNGEEASLQKDSMVAEADLAAAFHHILQEQGRHTSLPEQEFSTEVQFAGNPHTKNLERIPKAGSPWDVQSQLSAELDTSGENEKGAQENFIYLPQYTKRRSQASSQKNVDHSGNQIFELNRRISLIEWVLSRLEEKILVQSEKPLAIESHIDHSAEEKELKRKLEELASNITEKAVSSDEENTGKKTEESKPEMSSSNDDLPPDAKKVSIPMENVCGLQKRLRDVDDQAHHSATTDSALSELEDKVASAVAEVQHTETKVSHIESRIAALSAAGLTVKPVERPKKKRSIRVMSMPQVLRRKFNISHETASNAESFARNSYYRGSLTQRNPNGRNRKADHIFAKPVMTHWS"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0006886",
+            "term": "intracellular protein transport"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          },
+          {
+            "id": "GO:0051876",
+            "term": "pigment granule dispersal"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          },
+          {
+            "id": "GO:0030864",
+            "term": "cortical actin cytoskeleton"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0003779",
+            "term": "actin binding"
+          },
+          {
+            "id": "GO:0017022",
+            "term": "myosin binding"
+          },
+          {
+            "id": "GO:0031267",
+            "term": "small GTPase binding"
+          },
+          {
+            "id": "GO:0060090",
+            "term": "molecular adaptor activity"
+          }
+        ]
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0006886",
+            "term": "intracellular protein transport"
+          },
+          {
+            "id": "GO:0032402",
+            "term": "melanosome transport"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          },
+          {
+            "id": "GO:0005829",
+            "term": "cytosol"
+          },
+          {
+            "id": "GO:0030425",
+            "term": "dendrite"
+          },
+          {
+            "id": "GO:0030864",
+            "term": "cortical actin cytoskeleton"
+          },
+          {
+            "id": "GO:0048471",
+            "term": "perinuclear region of cytoplasm"
+          },
+          {
+            "id": "GO:0070062",
+            "term": "extracellular exosome"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0003779",
+            "term": "actin binding"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0017022",
+            "term": "myosin binding"
+          },
+          {
+            "id": "GO:0030674",
+            "term": "protein-macromolecule adaptor activity"
+          },
+          {
+            "id": "GO:0031267",
+            "term": "small GTPase binding"
+          },
+          {
+            "id": "GO:0060090",
+            "term": "molecular adaptor activity"
+          }
+        ]
+      }
+    },
+    "TFEC": {
+      "full_name": "Transcription factor EC",
+      "pathway_group": "neural_crest_chromatophore",
+      "pathway_description": "MITF/TFE-family bHLH-Zip transcription factor essential for iridophore/chromatophore specification.",
+      "omia_id": "OMIA:002761-51751",
+      "citation": "Garcia-Elfring et al. (2023) Current Biology, doi:10.1016/j.cub.2023.01.004",
+      "variant_summary": "Nonsense mutation causing recessive Piebald (unpigmented leucodermic white patches).",
+      "danio_symbol": "tfec",
+      "human_symbol": "TFEC",
+      "protein": {
+        "accession": "XP_087997832.1",
+        "header": "XP_087997832.1 transcription factor EC [Python bivittatus]",
+        "organism": "Python bivittatus",
+        "length_aa": 384,
+        "sequence": "MPHLTDCSCYQVQTHLENPMRYHIQQIPQNQVKQLLTLDAKLSSQPLSLPHSHSITSSGSTPILNSGHMPPTSNISIPESPVTKILTLGGEHENGMEEVIDDIINMESNFDDKGISRSETPLLMPRVPSSSILDMYNSDQGMTAANMGLTNTSCPSNLPVKREITDTRAMAKERQKKDNHNLIERRRRYNINYRIKELGTLIPKSNDPDMRWNKGTILKASVEYIKWLQKEQQRAQELEQRQKKLEQANRRLLLRIQELEIQAHAHGLPIMSSIRVVDLASRVMRQQAYPEDNSVDYIQHLTVAHEQHADLGDPAAAFSDPLSHFTDLSFSAALKEQRLEEILLDDAISPLGIDPLLSSVSPAVSKGSSRRSSCSSGDGDDDDV"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0006355",
+            "term": "regulation of DNA-templated transcription"
+          },
+          {
+            "id": "GO:0006357",
+            "term": "regulation of transcription by RNA polymerase II"
+          },
+          {
+            "id": "GO:0014036",
+            "term": "neural crest cell fate specification"
+          },
+          {
+            "id": "GO:0030097",
+            "term": "hemopoiesis"
+          },
+          {
+            "id": "GO:0050945",
+            "term": "positive regulation of iridophore differentiation"
+          },
+          {
+            "id": "GO:0060216",
+            "term": "definitive hemopoiesis"
+          },
+          {
+            "id": "GO:0061386",
+            "term": "closure of optic fissure"
+          },
+          {
+            "id": "GO:0061484",
+            "term": "hematopoietic stem cell homeostasis"
+          },
+          {
+            "id": "GO:0071425",
+            "term": "hematopoietic stem cell proliferation"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005634",
+            "term": "nucleus"
+          },
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0000978",
+            "term": "RNA polymerase II cis-regulatory region sequence-specific DNA binding"
+          },
+          {
+            "id": "GO:0000981",
+            "term": "DNA-binding transcription factor activity, RNA polymerase II-specific"
+          },
+          {
+            "id": "GO:0046983",
+            "term": "protein dimerization activity"
+          }
+        ]
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0000122",
+            "term": "negative regulation of transcription by RNA polymerase II"
+          },
+          {
+            "id": "GO:0006355",
+            "term": "regulation of DNA-templated transcription"
+          },
+          {
+            "id": "GO:0006357",
+            "term": "regulation of transcription by RNA polymerase II"
+          },
+          {
+            "id": "GO:0045944",
+            "term": "positive regulation of transcription by RNA polymerase II"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0000785",
+            "term": "chromatin"
+          },
+          {
+            "id": "GO:0005634",
+            "term": "nucleus"
+          },
+          {
+            "id": "GO:0005654",
+            "term": "nucleoplasm"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0000978",
+            "term": "RNA polymerase II cis-regulatory region sequence-specific DNA binding"
+          },
+          {
+            "id": "GO:0000981",
+            "term": "DNA-binding transcription factor activity, RNA polymerase II-specific"
+          },
+          {
+            "id": "GO:0001227",
+            "term": "DNA-binding transcription repressor activity, RNA polymerase II-specific"
+          },
+          {
+            "id": "GO:0001228",
+            "term": "DNA-binding transcription activator activity, RNA polymerase II-specific"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0046983",
+            "term": "protein dimerization activity"
+          },
+          {
+            "id": "GO:1990837",
+            "term": "sequence-specific double-stranded DNA binding"
+          }
+        ]
+      }
+    },
+    "MC1R": {
+      "full_name": "Melanocortin 1 receptor",
+      "pathway_group": "pattern_gpcr_signaling",
+      "pathway_description": "G-protein-coupled melanocortin receptor regulating xanthophore-melanophore dorsal pattern distribution in Python regius.",
+      "omia_id": "OMIA:002770-51751",
+      "citation": "Garcia-Elfring et al. (2024/2025) Pigment Cell & Melanoma Research (omia.variant:1765)",
+      "variant_summary": "Transmembrane missense mutation associated with recessive Clown morph.",
+      "danio_symbol": "mc1r",
+      "human_symbol": "MC1R",
+      "protein": {
+        "accession": "XP_025029541.1",
+        "header": "XP_025029541.1 melanocyte-stimulating hormone receptor [Python bivittatus]",
+        "organism": "Python bivittatus",
+        "length_aa": 313,
+        "sequence": "MPKSSAPRLYLDFSNSTTDLPANWTNETFCASDQQVVIPSELFLTLGVMSFVENLLVVAAIVKNRNLHSPMYYFICCLAVSDMLVSVSNLVETLFMLLIEHGVLIIEPTIVRQVDNVMDMLICSSLMSSLSFLGVIAMDRYITIFYALRYHSIMTIQRAVILIVAVWLISSISSVLFIVYDSTAVIMCLVVFFLSVLTLIAGLYIHMFTLAHQHARQISTMYSKQQAPQSTSMKGAVTLTILLGVFLICWGPFFLHLLLILICPNCPACKCYFRYFSLYLILIICNSVVDPIIYAFRSQELRRTLKEVVLCFW"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0007165",
+            "term": "signal transduction"
+          },
+          {
+            "id": "GO:0007186",
+            "term": "G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0007189",
+            "term": "adenylate cyclase-activating G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0141163",
+            "term": "positive regulation of cAMP/PKA signal transduction"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          },
+          {
+            "id": "GO:0005886",
+            "term": "plasma membrane"
+          },
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0004930",
+            "term": "G protein-coupled receptor activity"
+          },
+          {
+            "id": "GO:0004977",
+            "term": "melanocortin receptor activity"
+          },
+          {
+            "id": "GO:0004980",
+            "term": "melanocyte-stimulating hormone receptor activity"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          }
+        ]
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0007186",
+            "term": "G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0007187",
+            "term": "G protein-coupled receptor signaling pathway, coupled to cyclic nucleotide second messenger"
+          },
+          {
+            "id": "GO:0007189",
+            "term": "adenylate cyclase-activating G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0007200",
+            "term": "phospholipase C-activating G protein-coupled receptor signaling pathway"
+          },
+          {
+            "id": "GO:0007218",
+            "term": "neuropeptide signaling pathway"
+          },
+          {
+            "id": "GO:0009650",
+            "term": "UV protection"
+          },
+          {
+            "id": "GO:0010468",
+            "term": "regulation of gene expression"
+          },
+          {
+            "id": "GO:0032720",
+            "term": "negative regulation of tumor necrosis factor production"
+          },
+          {
+            "id": "GO:0035556",
+            "term": "intracellular signal transduction"
+          },
+          {
+            "id": "GO:0042438",
+            "term": "melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0043473",
+            "term": "pigmentation"
+          },
+          {
+            "id": "GO:0045944",
+            "term": "positive regulation of transcription by RNA polymerase II"
+          },
+          {
+            "id": "GO:0048023",
+            "term": "positive regulation of melanin biosynthetic process"
+          },
+          {
+            "id": "GO:0060259",
+            "term": "regulation of feeding behavior"
+          },
+          {
+            "id": "GO:0070914",
+            "term": "UV-damage excision repair"
+          },
+          {
+            "id": "GO:0141163",
+            "term": "positive regulation of cAMP/PKA signal transduction"
+          },
+          {
+            "id": "GO:2000253",
+            "term": "positive regulation of feeding behavior"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          },
+          {
+            "id": "GO:0005886",
+            "term": "plasma membrane"
+          },
+          {
+            "id": "GO:0016020",
+            "term": "membrane"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0004930",
+            "term": "G protein-coupled receptor activity"
+          },
+          {
+            "id": "GO:0004977",
+            "term": "melanocortin receptor activity"
+          },
+          {
+            "id": "GO:0004978",
+            "term": "corticotropin receptor activity"
+          },
+          {
+            "id": "GO:0004980",
+            "term": "melanocyte-stimulating hormone receptor activity"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0008528",
+            "term": "G protein-coupled peptide receptor activity"
+          },
+          {
+            "id": "GO:0031625",
+            "term": "ubiquitin protein ligase binding"
+          },
+          {
+            "id": "GO:0042562",
+            "term": "hormone binding"
+          }
+        ]
+      }
+    },
+    "GCH2": {
+      "full_name": "GTP cyclohydrolase II (riboflavin/pterin biosynthesis)",
+      "pathway_group": "pterin_xanthophore_synthesis",
+      "pathway_description": "Rate-limiting enzyme in pterin/riboflavin biosynthesis required for yellow/red xanthophore pigmentation.",
+      "omia_id": "OMIA:002937-51751",
+      "citation": "Garcia-Elfring et al. (2025) Animal Genetics 56(2):e70011 (omia.variant:1782)",
+      "variant_summary": "Premature stop codon (p.Arg174*) associated with an axanthic lineage (note: multiple non-allelic axanthic lines exist in the hobby).",
+      "danio_symbol": "gch2",
+      "human_symbol": "GCH1",
+      "protein": {
+        "accession": "XP_007436566.1",
+        "header": "XP_007436566.1 GTP cyclohydrolase 1-like [Python bivittatus]",
+        "organism": "Python bivittatus",
+        "length_aa": 240,
+        "sequence": "MEPLRLNLQGYQNGDLHPSCLFDGQSGGEVRRPSLKYRPLALDEKGHRAREAEETERLPALEAAYATILQGLGENPERQGLLLTPRRAAKAMQFLTKGYHETVEEILSDAVFDEDHDEMVIVKGIDMFSLCEHHLVPFFGKVHIGYLPRKKVVGLSKLARIVEMFSRRLQVQERLTKQIAVAITEVLKPVGVAVVIEASHMCMIMRGVQKMNSTTVTSSMFGILQEDSKTREEFLALIKN"
+      },
+      "go_danio_rerio": {
+        "BP": [
+          {
+            "id": "GO:0006729",
+            "term": "tetrahydrobiopterin biosynthetic process"
+          },
+          {
+            "id": "GO:0042558",
+            "term": "pteridine-containing compound metabolic process"
+          },
+          {
+            "id": "GO:0046654",
+            "term": "tetrahydrofolate biosynthetic process"
+          },
+          {
+            "id": "GO:0050936",
+            "term": "xanthophore differentiation"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0003934",
+            "term": "GTP cyclohydrolase I activity"
+          }
+        ]
+      },
+      "go_homo_sapiens": {
+        "BP": [
+          {
+            "id": "GO:0006729",
+            "term": "tetrahydrobiopterin biosynthetic process"
+          },
+          {
+            "id": "GO:0006809",
+            "term": "nitric oxide biosynthetic process"
+          },
+          {
+            "id": "GO:0008217",
+            "term": "regulation of blood pressure"
+          },
+          {
+            "id": "GO:0010460",
+            "term": "positive regulation of heart rate"
+          },
+          {
+            "id": "GO:0032496",
+            "term": "response to lipopolysaccharide"
+          },
+          {
+            "id": "GO:0034341",
+            "term": "response to type II interferon"
+          },
+          {
+            "id": "GO:0034612",
+            "term": "response to tumor necrosis factor"
+          },
+          {
+            "id": "GO:0042416",
+            "term": "dopamine biosynthetic process"
+          },
+          {
+            "id": "GO:0042558",
+            "term": "pteridine-containing compound metabolic process"
+          },
+          {
+            "id": "GO:0042559",
+            "term": "pteridine-containing compound biosynthetic process"
+          },
+          {
+            "id": "GO:0046146",
+            "term": "tetrahydrobiopterin metabolic process"
+          },
+          {
+            "id": "GO:0046654",
+            "term": "tetrahydrofolate biosynthetic process"
+          },
+          {
+            "id": "GO:0048265",
+            "term": "response to pain"
+          },
+          {
+            "id": "GO:0050884",
+            "term": "neuromuscular process controlling posture"
+          },
+          {
+            "id": "GO:0051000",
+            "term": "positive regulation of nitric-oxide synthase activity"
+          },
+          {
+            "id": "GO:2000121",
+            "term": "regulation of removal of superoxide radicals"
+          }
+        ],
+        "CC": [
+          {
+            "id": "GO:0005634",
+            "term": "nucleus"
+          },
+          {
+            "id": "GO:0005654",
+            "term": "nucleoplasm"
+          },
+          {
+            "id": "GO:0005737",
+            "term": "cytoplasm"
+          },
+          {
+            "id": "GO:0005829",
+            "term": "cytosol"
+          },
+          {
+            "id": "GO:0031410",
+            "term": "cytoplasmic vesicle"
+          },
+          {
+            "id": "GO:0031965",
+            "term": "nuclear membrane"
+          },
+          {
+            "id": "GO:0032991",
+            "term": "protein-containing complex"
+          },
+          {
+            "id": "GO:0044306",
+            "term": "neuron projection terminus"
+          }
+        ],
+        "MF": [
+          {
+            "id": "GO:0003924",
+            "term": "GTPase activity"
+          },
+          {
+            "id": "GO:0003934",
+            "term": "GTP cyclohydrolase I activity"
+          },
+          {
+            "id": "GO:0005515",
+            "term": "protein binding"
+          },
+          {
+            "id": "GO:0005525",
+            "term": "GTP binding"
+          },
+          {
+            "id": "GO:0008270",
+            "term": "zinc ion binding"
+          },
+          {
+            "id": "GO:0042802",
+            "term": "identical protein binding"
+          },
+          {
+            "id": "GO:0042803",
+            "term": "protein homodimerization activity"
+          },
+          {
+            "id": "GO:0051019",
+            "term": "mitogen-activated protein kinase binding"
+          }
+        ]
+      }
+    }
+  },
+  "string_v12": {
+    "danio_rerio": {
+      "species_taxid": 7955,
+      "query_symbols": [
+        "tyr",
+        "oca2",
+        "tyrp1b",
+        "ednrba",
+        "mlpha",
+        "tfec",
+        "mc1r",
+        "gch2"
+      ],
+      "edges": {
+        "mc1r__mlpha": {
+          "combined_score": 0.27,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.27,
+          "coexpression": 0.0
+        },
+        "ednrba__mc1r": {
+          "combined_score": 0.588,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.578,
+          "coexpression": 0.065
+        },
+        "mc1r__oca2": {
+          "combined_score": 0.95,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.95,
+          "coexpression": 0.0
+        },
+        "mc1r__tyrp1b": {
+          "combined_score": 0.958,
+          "experimental": 0.046,
+          "database": 0.0,
+          "textmining": 0.958,
+          "coexpression": 0.046
+        },
+        "mc1r__tyr": {
+          "combined_score": 0.968,
+          "experimental": 0.046,
+          "database": 0.0,
+          "textmining": 0.968,
+          "coexpression": 0.0
+        },
+        "tyr__tyrp1b": {
+          "combined_score": 0.426,
+          "experimental": 0.0,
+          "database": 0.31,
+          "textmining": 0.15,
+          "coexpression": 0.055
+        },
+        "tfec__tyrp1b": {
+          "combined_score": 0.479,
+          "experimental": 0.072,
+          "database": 0.0,
+          "textmining": 0.462,
+          "coexpression": 0.0
+        },
+        "mlpha__tyrp1b": {
+          "combined_score": 0.6,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.6,
+          "coexpression": 0.0
+        },
+        "gch2__tyrp1b": {
+          "combined_score": 0.615,
+          "experimental": 0.054,
+          "database": 0.0,
+          "textmining": 0.569,
+          "coexpression": 0.132
+        },
+        "ednrba__tyrp1b": {
+          "combined_score": 0.656,
+          "experimental": 0.046,
+          "database": 0.0,
+          "textmining": 0.627,
+          "coexpression": 0.111
+        },
+        "oca2__tyrp1b": {
+          "combined_score": 0.967,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.962,
+          "coexpression": 0.171
+        },
+        "ednrba__mlpha": {
+          "combined_score": 0.358,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.358,
+          "coexpression": 0.0
+        },
+        "ednrba__oca2": {
+          "combined_score": 0.446,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.446,
+          "coexpression": 0.0
+        },
+        "ednrba__tfec": {
+          "combined_score": 0.504,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.504,
+          "coexpression": 0.0
+        },
+        "ednrba__gch2": {
+          "combined_score": 0.615,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.594,
+          "coexpression": 0.091
+        },
+        "ednrba__tyr": {
+          "combined_score": 0.629,
+          "experimental": 0.046,
+          "database": 0.0,
+          "textmining": 0.624,
+          "coexpression": 0.051
+        },
+        "tfec__tyr": {
+          "combined_score": 0.247,
+          "experimental": 0.072,
+          "database": 0.0,
+          "textmining": 0.222,
+          "coexpression": 0.0
+        },
+        "mlpha__tyr": {
+          "combined_score": 0.444,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.444,
+          "coexpression": 0.0
+        },
+        "gch2__tyr": {
+          "combined_score": 0.474,
+          "experimental": 0.054,
+          "database": 0.0,
+          "textmining": 0.461,
+          "coexpression": 0.052
+        },
+        "oca2__tyr": {
+          "combined_score": 0.97,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.969,
+          "coexpression": 0.091
+        },
+        "mlpha__tfec": {
+          "combined_score": 0.334,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.334,
+          "coexpression": 0.0
+        },
+        "gch2__mlpha": {
+          "combined_score": 0.462,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.462,
+          "coexpression": 0.0
+        },
+        "mlpha__oca2": {
+          "combined_score": 0.661,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.661,
+          "coexpression": 0.0
+        },
+        "oca2__tfec": {
+          "combined_score": 0.345,
+          "experimental": 0.05,
+          "database": 0.0,
+          "textmining": 0.339,
+          "coexpression": 0.0
+        },
+        "gch2__oca2": {
+          "combined_score": 0.408,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.394,
+          "coexpression": 0.05
+        },
+        "gch2__tfec": {
+          "combined_score": 0.594,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.594,
+          "coexpression": 0.0
+        }
+      }
+    },
+    "homo_sapiens": {
+      "species_taxid": 9606,
+      "query_symbols": [
+        "TYR",
+        "OCA2",
+        "TYRP1",
+        "EDNRB",
+        "MLPH",
+        "TFEC",
+        "MC1R",
+        "GCH1"
+      ],
+      "edges": {
+        "gch1__tyr": {
+          "combined_score": 0.388,
+          "experimental": 0.069,
+          "database": 0.0,
+          "textmining": 0.37,
+          "coexpression": 0.0
+        },
+        "tfec__tyr": {
+          "combined_score": 0.557,
+          "experimental": 0.047,
+          "database": 0.0,
+          "textmining": 0.555,
+          "coexpression": 0.0
+        },
+        "mlph__tyr": {
+          "combined_score": 0.577,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.504,
+          "coexpression": 0.184
+        },
+        "ednrb__tyr": {
+          "combined_score": 0.687,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.666,
+          "coexpression": 0.104
+        },
+        "mc1r__tyr": {
+          "combined_score": 0.949,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.948,
+          "coexpression": 0.075
+        },
+        "tyr__tyrp1": {
+          "combined_score": 0.977,
+          "experimental": 0.803,
+          "database": 0.0,
+          "textmining": 0.208,
+          "coexpression": 0.858
+        },
+        "oca2__tyr": {
+          "combined_score": 0.978,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.955,
+          "coexpression": 0.541
+        },
+        "ednrb__mlph": {
+          "combined_score": 0.244,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.214,
+          "coexpression": 0.078
+        },
+        "mlph__oca2": {
+          "combined_score": 0.286,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.254,
+          "coexpression": 0.083
+        },
+        "mc1r__mlph": {
+          "combined_score": 0.454,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.443,
+          "coexpression": 0.06
+        },
+        "mlph__tyrp1": {
+          "combined_score": 0.561,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.543,
+          "coexpression": 0.079
+        },
+        "oca2__tfec": {
+          "combined_score": 0.155,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.155,
+          "coexpression": 0.0
+        },
+        "gch1__tfec": {
+          "combined_score": 0.184,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.184,
+          "coexpression": 0.0
+        },
+        "ednrb__tfec": {
+          "combined_score": 0.247,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.247,
+          "coexpression": 0.0
+        },
+        "tfec__tyrp1": {
+          "combined_score": 0.47,
+          "experimental": 0.047,
+          "database": 0.0,
+          "textmining": 0.467,
+          "coexpression": 0.0
+        },
+        "ednrb__oca2": {
+          "combined_score": 0.43,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.41,
+          "coexpression": 0.075
+        },
+        "mc1r__oca2": {
+          "combined_score": 0.938,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.937,
+          "coexpression": 0.063
+        },
+        "oca2__tyrp1": {
+          "combined_score": 0.961,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.95,
+          "coexpression": 0.266
+        },
+        "ednrb__gch1": {
+          "combined_score": 0.153,
+          "experimental": 0.045,
+          "database": 0.0,
+          "textmining": 0.15,
+          "coexpression": 0.0
+        },
+        "ednrb__mc1r": {
+          "combined_score": 0.597,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.597,
+          "coexpression": 0.0
+        },
+        "ednrb__tyrp1": {
+          "combined_score": 0.598,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.574,
+          "coexpression": 0.096
+        },
+        "gch1__tyrp1": {
+          "combined_score": 0.205,
+          "experimental": 0.069,
+          "database": 0.0,
+          "textmining": 0.182,
+          "coexpression": 0.0
+        },
+        "mc1r__tyrp1": {
+          "combined_score": 0.937,
+          "experimental": 0.0,
+          "database": 0.0,
+          "textmining": 0.936,
+          "coexpression": 0.069
+        }
+      }
+    }
+  },
+  "morphs": {
+    "Normal": {
+      "inheritance": "wild_type",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "reference",
+      "variant_type": "reference",
+      "pathway_group": "wild_type",
+      "visual_class": "wild_type",
+      "rgi_test": false,
+      "notes": "Wild-type reference phenotype (reference genome GCA_062034297.1)."
+    },
+    "Albino": {
+      "inheritance": "recessive",
+      "allelic_complex": "TYR_Albino",
+      "suspected_complex": null,
+      "mapped_gene": "TYR",
+      "sequence_confidence": "verified",
+      "variant_type": "missense_and_noncoding",
+      "pathway_group": "melanin_synthesis",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "OCA1 severe melanin loss (TYR; Brown et al. 2022)."
+    },
+    "Lavender Albino": {
+      "inheritance": "recessive",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": "OCA2",
+      "sequence_confidence": "verified",
+      "variant_type": "genomic_deletion",
+      "pathway_group": "melanin_synthesis",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "OCA2 moderate melanin loss with lavender/yellow tones (OCA2; Brown et al. 2022)."
+    },
+    "Ultramel": {
+      "inheritance": "recessive",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": "TYRP1",
+      "sequence_confidence": "verified",
+      "variant_type": "missense_and_exon_deletion",
+      "pathway_group": "melanin_synthesis",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "OCA3 mild melanin loss; caramel/purple tones (TYRP1; Brown et al. 2022)."
+    },
+    "Yellow Belly": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "EDNRB2_Yellowbelly",
+      "suspected_complex": null,
+      "mapped_gene": "EDNRB2",
+      "sequence_confidence": "verified",
+      "variant_type": "frameshift",
+      "severity_rank_within_locus": 2,
+      "pathway_group": "neural_crest_chromatophore",
+      "visual_class": "subtle_modifier",
+      "rgi_test": true,
+      "notes": "EDNRB2 frameshift allele; subtle belly/flaming het, nearly all-white Ivory homozygote (Dao et al. 2023)."
+    },
+    "Gravel": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "EDNRB2_Yellowbelly",
+      "suspected_complex": null,
+      "mapped_gene": "EDNRB2",
+      "sequence_confidence": "verified",
+      "variant_type": "splice_donor",
+      "severity_rank_within_locus": 1,
+      "pathway_group": "neural_crest_chromatophore",
+      "visual_class": "subtle_modifier",
+      "rgi_test": true,
+      "notes": "EDNRB2 splice-donor allele; milder than Yellow Belly; YB+Gravel = Highway (Dao et al. 2023)."
+    },
+    "Asphalt": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "EDNRB2_Yellowbelly",
+      "suspected_complex": null,
+      "mapped_gene": "EDNRB2",
+      "sequence_confidence": "verified",
+      "variant_type": "splice_donor",
+      "severity_rank_within_locus": 1,
+      "pathway_group": "neural_crest_chromatophore",
+      "visual_class": "subtle_modifier",
+      "rgi_test": true,
+      "notes": "EDNRB2 splice-donor allele; milder than Yellow Belly; YB+Asphalt = Freeway (Dao et al. 2023)."
+    },
+    "Hypo": {
+      "inheritance": "recessive",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": "MLPH",
+      "sequence_confidence": "verified",
+      "variant_type": "frameshift_5bp_deletion",
+      "pathway_group": "melanosome_transport",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "Ghost / Orange Ghost hypomelanistic dilution & clear shed skin (MLPH; Lederer et al. 2023)."
+    },
+    "Piebald": {
+      "inheritance": "recessive",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": "TFEC",
+      "sequence_confidence": "verified",
+      "variant_type": "nonsense",
+      "pathway_group": "neural_crest_chromatophore",
+      "visual_class": "white_spotting",
+      "rgi_test": true,
+      "notes": "Recessive unpigmented white patches & altered dorsal saddles (TFEC; Garcia-Elfring et al. 2023)."
+    },
+    "Clown": {
+      "inheritance": "recessive",
+      "allelic_complex": "MC1R_Clown",
+      "suspected_complex": null,
+      "mapped_gene": "MC1R",
+      "sequence_confidence": "verified",
+      "variant_type": "missense_transmembrane",
+      "pathway_group": "pattern_gpcr_signaling",
+      "visual_class": "pattern_dominant",
+      "rgi_test": true,
+      "notes": "Reduced side markings, distinct headstamp & dorsal tear-drop pattern (MC1R; Garcia-Elfring et al. 2024/25)."
+    },
+    "Axanthic (VPI)": {
+      "inheritance": "recessive",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": "GCH2",
+      "sequence_confidence": "line_caveat",
+      "variant_type": "nonsense_pArg174Ter",
+      "pathway_group": "pterin_xanthophore_synthesis",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "Grayscale yellow-pigment loss. GCH2 p.Arg174* mapped for an axanthic lineage (Garcia-Elfring et al. 2025); sensitivity checks run both with and without VPI->GCH2 assignment due to multiple non-allelic axanthic lines."
+    },
+    "Lesser": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "BEL_BlueEyedLeucistic",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "putative_neural_crest_leucism",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "BEL complex; visually and genetically near-identical to Butter (RGI tests Lesser/Butter together)."
+    },
+    "Butter": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "BEL_BlueEyedLeucistic",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "putative_neural_crest_leucism",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "BEL complex; considered virtually indistinguishable from Lesser."
+    },
+    "Mojave": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "BEL_BlueEyedLeucistic",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "putative_neural_crest_leucism",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "BEL complex; compound with Lesser/Butter yields all-white Blue-Eyed Leucistic."
+    },
+    "Spider": {
+      "inheritance": "dominant_hom_lethal",
+      "allelic_complex": "Spider",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "pattern_dominant",
+      "rgi_test": true,
+      "notes": "Spider complex anchor; reduced webbed dorsal pattern, high white sides, homozygous lethal / wobble pleiotropy."
+    },
+    "Spotnose": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "Spider",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "pattern_dominant",
+      "rgi_test": true,
+      "notes": "Spider allelic complex; distinct headstamp & side patterning; homozygote = Powerball."
+    },
+    "Black Head": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "Spider",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "Spider allelic complex; dark head & rich dark blotches (visually divergent from Spider)."
+    },
+    "Chocolate": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "Spider",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "Spider allelic complex; dark chocolate brown tones and altered saddles."
+    },
+    "Cypress": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "Spider",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "pattern_dominant",
+      "rgi_test": true,
+      "notes": "Spider allelic complex; crisp banded/striped pattern reduction."
+    },
+    "Black Pastel": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "8Ball_BlackPastel",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "8-Ball complex; darkened coloration and connected alien-head pattern; compound w/ Cinnamon = 8-Ball."
+    },
+    "Cinnamon": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "8Ball_BlackPastel",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "8-Ball complex; visually very close to Black Pastel; compound = solid dark 8-Ball."
+    },
+    "Fire": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "BlEL_BlackEyedLeucistic",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "subtle_modifier",
+      "rgi_test": true,
+      "notes": "Black-Eyed Leucistic complex; subtle brightening & headspot; homozygote = Black-Eyed Lucy."
+    },
+    "Vanilla": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "BlEL_BlackEyedLeucistic",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "subtle_modifier",
+      "rgi_test": false,
+      "notes": "Black-Eyed Leucistic complex; allelic to Fire (Fire + Vanilla = Vanilla Cream)."
+    },
+    "Pastel": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "Pastel_Locus",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "severity_rank_within_locus": 1,
+      "pathway_group": "unmapped",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "Heterozygous Pastel (1 copy); yellow brightening and light head blushing."
+    },
+    "Super Pastel": {
+      "inheritance": "incomplete_dominant_hom",
+      "allelic_complex": "Pastel_Locus",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "severity_rank_within_locus": 2,
+      "pathway_group": "unmapped",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "Homozygous Pastel (2 copies at Pastel locus); intense yellow and heavily blushed/faded head."
+    },
+    "Mahogany": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": "Mahogany",
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": false,
+      "notes": "Mahogany complex (homozygote = Suma / solid dark)."
+    },
+    "Stranger": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": "Mahogany",
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": false,
+      "notes": "Open breeder hypothesis: suspected/debated relationship to Mahogany complex (excluded from confirmed G_locus, tracked explicitly as exploratory test)."
+    },
+    "Enchi": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "Independent locus (non-allelic to 8-Ball: Super Enchi Black Pastel is viable); golden tones and clean banded pattern."
+    },
+    "Leopard": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "pattern_dominant",
+      "rgi_test": true,
+      "notes": "Independent locus; busy dark speckling and high-contrast dorsal pattern."
+    },
+    "Orange Dream": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "Independent locus; intense orange/brightening color enhancer and banded pattern."
+    },
+    "Banana": {
+      "inheritance": "sex_linked_incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_dominant",
+      "rgi_test": false,
+      "notes": "Sex-linked (Z/W) incomplete dominant morph; purple/lavender/yellow melanin reduction with age-dependent black freckling."
+    },
+    "Desert Ghost": {
+      "inheritance": "recessive",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_dominant",
+      "rgi_test": true,
+      "notes": "Recessive high-contrast color enhancer (non-allelic to Hypo/MLPH; maintains crisp blacks and bright yellows with age)."
+    },
+    "Pinstripe": {
+      "inheritance": "dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "pattern_dominant",
+      "rgi_test": false,
+      "notes": "Dominant dorsal stripe and reduced thin side markings."
+    },
+    "GHI": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "Independent locus; dark hypermelanistic wash with narrow dorsal stripe/speckling."
+    },
+    "Red Stripe": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "color_and_pattern",
+      "rgi_test": true,
+      "notes": "Independent locus; reddish dorsal blushing and subtle striping."
+    },
+    "Calico": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "white_spotting",
+      "rgi_test": false,
+      "notes": "High-white lateral speckling/flushing rising from belly (allelic to Sugar, which is not in top-37)."
+    },
+    "Hurricane": {
+      "inheritance": "incomplete_dominant",
+      "allelic_complex": null,
+      "suspected_complex": null,
+      "mapped_gene": null,
+      "sequence_confidence": "unmapped_public",
+      "variant_type": "unmapped_public",
+      "pathway_group": "unmapped",
+      "visual_class": "pattern_dominant",
+      "rgi_test": true,
+      "notes": "Independent locus (allelic to Trick/Blitz, not in top-37); dark busy/swirled lateral patterning."
+    }
+  }
+}
