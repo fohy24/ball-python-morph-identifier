@@ -1,0 +1,269 @@
+{
+  "model_name": "v3_convnext_large",
+  "fit_split": "val",
+  "n_val_listings": 6177,
+  "notes": "Post-hoc Platt calibration (a*logit(p_raw) + b) fit on held-out val listings to extract prior-free LLR = a*logit(p_raw) + b - logit(pi_cal) for exact Bayesian Mendelian prior updates.",
+  "per_morph": {
+    "Pastel": {
+      "a": 1.41065,
+      "b": -2.62198,
+      "pi_cal": 0.102963,
+      "val_pos_listings": 636,
+      "opt_threshold": 0.6353
+    },
+    "Clown": {
+      "a": 1.15529,
+      "b": -2.85241,
+      "pi_cal": 0.09163,
+      "val_pos_listings": 566,
+      "opt_threshold": 0.6671
+    },
+    "Yellow Belly": {
+      "a": 1.6882,
+      "b": -2.25002,
+      "pi_cal": 0.073822,
+      "val_pos_listings": 456,
+      "opt_threshold": 0.593
+    },
+    "Enchi": {
+      "a": 1.5936,
+      "b": -2.39347,
+      "pi_cal": 0.062976,
+      "val_pos_listings": 389,
+      "opt_threshold": 0.5982
+    },
+    "Piebald": {
+      "a": 1.42769,
+      "b": -2.84583,
+      "pi_cal": 0.10701,
+      "val_pos_listings": 661,
+      "opt_threshold": 0.7058
+    },
+    "Leopard": {
+      "a": 1.28924,
+      "b": -2.70459,
+      "pi_cal": 0.05569,
+      "val_pos_listings": 344,
+      "opt_threshold": 0.68
+    },
+    "Orange Dream": {
+      "a": 1.44806,
+      "b": -2.49175,
+      "pi_cal": 0.037073,
+      "val_pos_listings": 229,
+      "opt_threshold": 0.6049
+    },
+    "Fire": {
+      "a": 1.87129,
+      "b": -2.2116,
+      "pi_cal": 0.035454,
+      "val_pos_listings": 219,
+      "opt_threshold": 0.5538
+    },
+    "Mojave": {
+      "a": 1.62933,
+      "b": -2.2026,
+      "pi_cal": 0.047272,
+      "val_pos_listings": 292,
+      "opt_threshold": 0.6324
+    },
+    "Spotnose": {
+      "a": 1.48826,
+      "b": -2.57318,
+      "pi_cal": 0.02655,
+      "val_pos_listings": 164,
+      "opt_threshold": 0.5877
+    },
+    "Banana": {
+      "a": 1.20714,
+      "b": -2.97879,
+      "pi_cal": 0.030921,
+      "val_pos_listings": 191,
+      "opt_threshold": 0.6378
+    },
+    "Desert Ghost": {
+      "a": 1.49555,
+      "b": -2.60421,
+      "pi_cal": 0.042415,
+      "val_pos_listings": 262,
+      "opt_threshold": 0.6444
+    },
+    "Black Pastel": {
+      "a": 1.70525,
+      "b": -1.7988,
+      "pi_cal": 0.04452,
+      "val_pos_listings": 275,
+      "opt_threshold": 0.5579
+    },
+    "Hypo": {
+      "a": 1.52145,
+      "b": -2.60783,
+      "pi_cal": 0.040149,
+      "val_pos_listings": 248,
+      "opt_threshold": 0.6386
+    },
+    "Normal": {
+      "a": 1.30136,
+      "b": -1.21149,
+      "pi_cal": 0.166424,
+      "val_pos_listings": 1028,
+      "opt_threshold": 0.6567
+    },
+    "Pinstripe": {
+      "a": 1.81637,
+      "b": -2.02836,
+      "pi_cal": 0.028169,
+      "val_pos_listings": 174,
+      "opt_threshold": 0.6705
+    },
+    "GHI": {
+      "a": 1.52288,
+      "b": -2.41399,
+      "pi_cal": 0.030274,
+      "val_pos_listings": 187,
+      "opt_threshold": 0.6468
+    },
+    "Lesser": {
+      "a": 1.63427,
+      "b": -2.00074,
+      "pi_cal": 0.018294,
+      "val_pos_listings": 113,
+      "opt_threshold": 0.6696
+    },
+    "Cinnamon": {
+      "a": 1.70163,
+      "b": -1.93843,
+      "pi_cal": 0.025579,
+      "val_pos_listings": 158,
+      "opt_threshold": 0.6135
+    },
+    "Red Stripe": {
+      "a": 2.02918,
+      "b": -2.09165,
+      "pi_cal": 0.012789,
+      "val_pos_listings": 79,
+      "opt_threshold": 0.5367
+    },
+    "Black Head": {
+      "a": 1.67516,
+      "b": -2.01696,
+      "pi_cal": 0.027845,
+      "val_pos_listings": 172,
+      "opt_threshold": 0.6595
+    },
+    "Chocolate": {
+      "a": 1.87709,
+      "b": -1.92145,
+      "pi_cal": 0.018617,
+      "val_pos_listings": 115,
+      "opt_threshold": 0.6138
+    },
+    "Axanthic (VPI)": {
+      "a": 1.37756,
+      "b": -2.54127,
+      "pi_cal": 0.024446,
+      "val_pos_listings": 151,
+      "opt_threshold": 0.7648
+    },
+    "Super Pastel": {
+      "a": 1.88431,
+      "b": -1.18983,
+      "pi_cal": 0.012304,
+      "val_pos_listings": 76,
+      "opt_threshold": 0.5567
+    },
+    "Cypress": {
+      "a": 1.78565,
+      "b": -2.23102,
+      "pi_cal": 0.01117,
+      "val_pos_listings": 69,
+      "opt_threshold": 0.6265
+    },
+    "Vanilla": {
+      "a": 2.25414,
+      "b": -1.55573,
+      "pi_cal": 0.009228,
+      "val_pos_listings": 57,
+      "opt_threshold": 0.5249
+    },
+    "Gravel": {
+      "a": 2.10221,
+      "b": -2.14921,
+      "pi_cal": 0.014246,
+      "val_pos_listings": 88,
+      "opt_threshold": 0.5706
+    },
+    "Butter": {
+      "a": 1.85593,
+      "b": -1.50243,
+      "pi_cal": 0.008742,
+      "val_pos_listings": 54,
+      "opt_threshold": 0.5192
+    },
+    "Ultramel": {
+      "a": 2.34074,
+      "b": -1.35621,
+      "pi_cal": 0.028817,
+      "val_pos_listings": 178,
+      "opt_threshold": 0.8109
+    },
+    "Asphalt": {
+      "a": 2.33563,
+      "b": -1.69937,
+      "pi_cal": 0.013599,
+      "val_pos_listings": 84,
+      "opt_threshold": 0.6102
+    },
+    "Calico": {
+      "a": 2.00363,
+      "b": -1.94874,
+      "pi_cal": 0.004857,
+      "val_pos_listings": 30,
+      "opt_threshold": 0.5688
+    },
+    "Stranger": {
+      "a": 1.87631,
+      "b": -2.06484,
+      "pi_cal": 0.012142,
+      "val_pos_listings": 75,
+      "opt_threshold": 0.7073
+    },
+    "Lavender Albino": {
+      "a": 1.91031,
+      "b": -1.95492,
+      "pi_cal": 0.019427,
+      "val_pos_listings": 120,
+      "opt_threshold": 0.6776
+    },
+    "Spider": {
+      "a": 1.65992,
+      "b": -2.05501,
+      "pi_cal": 0.004533,
+      "val_pos_listings": 28,
+      "opt_threshold": 0.7676
+    },
+    "Hurricane": {
+      "a": 1.82988,
+      "b": -1.83337,
+      "pi_cal": 0.00858,
+      "val_pos_listings": 53,
+      "opt_threshold": 0.6239
+    },
+    "Albino": {
+      "a": 1.76171,
+      "b": -2.06617,
+      "pi_cal": 0.02056,
+      "val_pos_listings": 127,
+      "opt_threshold": 0.7446
+    },
+    "Mahogany": {
+      "a": 1.90194,
+      "b": -2.1166,
+      "pi_cal": 0.011494,
+      "val_pos_listings": 71,
+      "opt_threshold": 0.6744
+    }
+  },
+  "recommended_llr_scale": 1.0,
+  "recommended_prior_weight": 0.75
+}
