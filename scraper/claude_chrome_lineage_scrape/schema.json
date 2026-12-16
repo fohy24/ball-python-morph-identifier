@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/fohy24/ball-python-morph-identifier/schemas/lineage_listing_v1.json",
+  "title": "MorphMarket Ball Python Lineage Listing Record (v1.0)",
+  "description": "One JSONL record per unique MorphMarket ball python listing with structured sibling-lineage links.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "scraped_at_utc",
+    "morphmarket_id",
+    "url",
+    "listing_state",
+    "seller",
+    "clutch_id_native",
+    "clutch_url",
+    "title",
+    "own_traits_raw",
+    "sex",
+    "birth",
+    "origin",
+    "price_usd",
+    "image_urls",
+    "siblings",
+    "parents",
+    "description_text",
+    "genetic_test_signals",
+    "scrape_meta"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "scraped_at_utc": {
+      "type": "string",
+      "description": "ISO-8601 UTC timestamp, e.g. 2026-12-15T19:30:00Z"
+    },
+    "morphmarket_id": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "Numeric listing ID from /c/reptiles/pythons/ball-pythons/<id>"
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https://www\\.morphmarket\\.com/.*/c/reptiles/pythons/ball-pythons/[0-9]+/?$"
+    },
+    "listing_state": {
+      "type": "string",
+      "enum": ["available", "sold", "expired", "on_hold", "unknown"]
+    },
+    "seller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "handle", "url"],
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "handle": { "type": ["string", "null"], "description": "Store slug from /stores/<handle>/" },
+        "url": { "type": ["string", "null"] }
+      }
+    },
+    "clutch_id_native": {
+      "type": ["string", "null"],
+      "description": "Native MorphMarket clutch ID if exposed in Lineage UI or URL; null if absent."
+    },
+    "clutch_url": {
+      "type": ["string", "null"],
+      "description": "Direct URL to a clutch page if exposed; null if absent."
+    },
+    "title": {
+      "type": "string"
+    },
+    "own_traits_raw": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true,
+      "description": "Trait chip display names strictly from THIS listing's own Traits container (keep Het tags verbatim; empty array if wild-type/Normal has no chips)."
+    },
+    "sex": {
+      "type": "string",
+      "enum": ["male", "female", "mixed", "unknown"]
+    },
+    "birth": {
+      "type": ["string", "null"],
+      "description": "Verbatim Birth field string (e.g. '2025', 'July 2025', '2025-07-14')."
+    },
+    "origin": {
+      "type": ["string", "null"],
+      "description": "e.g. 'Self Produced', 'Captive Bred', 'Captive Hatched/Born', 'unknown'."
+    },
+    "price_usd": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "image_urls": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^https?://" },
+      "uniqueItems": true,
+      "description": "Ordered high-resolution photo URLs from THIS listing's gallery carousel only."
+    },
+    "siblings": {
+      "type": "array",
+      "description": "Structured sibling animal cards strictly from the Lineage -> Siblings section (never Similar Listings).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["morphmarket_id", "url", "traits_raw", "thumbnail_url", "listing_state", "sex"],
+        "properties": {
+          "morphmarket_id": { "type": ["string", "null"], "pattern": "^[0-9]+$" },
+          "url": { "type": ["string", "null"] },
+          "traits_raw": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "thumbnail_url": { "type": ["string", "null"] },
+          "listing_state": {
+            "type": "string",
+            "enum": ["available", "sold", "expired", "on_hold", "not_for_sale", "unknown"]
+          },
+          "sex": {
+            "type": "string",
+            "enum": ["male", "female", "mixed", "unknown"]
+          }
+        }
+      }
+    },
+    "parents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sire", "dam", "raw_lineage_parent_text"],
+      "properties": {
+        "sire": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["morphmarket_id", "url", "name", "traits_raw", "thumbnail_url"],
+          "properties": {
+            "morphmarket_id": { "type": ["string", "null"] },
+            "url": { "type": ["string", "null"] },
+            "name": { "type": ["string", "null"] },
+            "traits_raw": { "type": "array", "items": { "type": "string" } },
+            "thumbnail_url": { "type": ["string", "null"] }
+          }
+        },
+        "dam": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["morphmarket_id", "url", "name", "traits_raw", "thumbnail_url"],
+          "properties": {
+            "morphmarket_id": { "type": ["string", "null"] },
+            "url": { "type": ["string", "null"] },
+            "name": { "type": ["string", "null"] },
+            "traits_raw": { "type": "array", "items": { "type": "string" } },
+            "thumbnail_url": { "type": ["string", "null"] }
+          }
+        },
+        "raw_lineage_parent_text": {
+          "type": ["string", "null"],
+          "description": "Raw text of any Sire/Dam block inside the Lineage section if not structured into cards."
+        }
+      }
+    },
+    "description_text": {
+      "type": ["string", "null"],
+      "description": "Verbatim seller description text (used offline for passive RGI/shed-test mention tagging)."
+    },
+    "genetic_test_signals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["has_structured_test_widget", "raw_test_text"],
+      "properties": {
+        "has_structured_test_widget": { "type": "boolean" },
+        "raw_test_text": { "type": ["string", "null"] }
+      }
+    },
+    "scrape_meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["discovered_from", "index_page", "source_listing_id", "warnings"],
+      "properties": {
+        "discovered_from": { "type": "string", "enum": ["index", "sibling_bfs", "recon"] },
+        "index_page": { "type": ["integer", "null"], "minimum": 1 },
+        "source_listing_id": { "type": ["string", "null"] },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

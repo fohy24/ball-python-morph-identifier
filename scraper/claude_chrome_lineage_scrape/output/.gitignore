@@ -1,0 +1,3 @@
+# Ignore all scraped, downloaded, cleaned, and packed output artifacts
+*
+!.gitignore
