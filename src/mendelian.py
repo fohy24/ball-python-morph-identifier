@@ -342,6 +342,8 @@ def screen_clutch(
     llr_scale: float = 1.0,
     prior_weight: float = 0.5,
     enable_twin_transfer: bool = False,
+    strong_spread_thresh: float = 2.5,
+    moderate_spread_thresh: float = 1.2,
 ) -> dict[str, Any]:
     """Analyze a clutch of N (2–10) sibling hatchlings to triage top lab-sequencing candidates.
 
@@ -482,12 +484,12 @@ def screen_clutch(
     # Clutch-level split / uniformity diagnostic
     max_clutch_llr_spread = max((g["llr_spread"] for g in gene_summaries), default=0.0)
     top_split_gene = max(gene_summaries, key=lambda g: g["llr_spread"])["morph"] if gene_summaries else ""
-    if max_clutch_llr_spread >= 2.5:
+    if max_clutch_llr_spread >= strong_spread_thresh:
         clutch_verdict = (
             f"Strong visual split detected across siblings (largest gap on {top_split_gene}: "
             f"{max_clutch_llr_spread:.1f} LLR). Top-ranked babies are strong lab-sequencing candidates."
         )
-    elif max_clutch_llr_spread >= 1.2:
+    elif max_clutch_llr_spread >= moderate_spread_thresh:
         clutch_verdict = (
             f"Moderate visual difference detected (strongest signal on {top_split_gene}: "
             f"{max_clutch_llr_spread:.1f} LLR). Prioritizing the top 1–2 babies for confirmation is reasonable."
@@ -507,6 +509,8 @@ def screen_clutch(
         "warnings": mendelian["warnings"],
         "clutch_verdict": clutch_verdict,
         "max_llr_spread": round(max_clutch_llr_spread, 2),
+        "strong_spread_thresh": float(strong_spread_thresh),
+        "moderate_spread_thresh": float(moderate_spread_thresh),
         "ranked_babies": baby_rows,
         "gene_summaries": sorted(gene_summaries, key=lambda g: -g["llr_spread"]),
     }

@@ -1,14 +1,14 @@
-"""Gradio inference app for Ball Python Morph Identifier + Mendelian Clutch Screener.
+"""Gradio inference app for Ball Python Morph Identifier + v4 Same-Clutch Differential Screener.
 
 Features:
-  - Tab 1 (Identify Single Snake): v3 ConvNeXt-Large multi-label morph identifier
-    with optional extra head/belly angles AND optional Sire & Dam morph inputs
-    that apply exact Mendelian genetics + post-hoc Platt Bayesian calibration
-    (eliminating impossible morphs and boosting recall/F1 without retraining).
-  - Tab 2 (Clutch Screening, 2–10 Hatchlings): Jointly evaluates 2–10 sibling
-    hatchlings from a clutch against confirmed parent morphs, ranking the top
-    1–2 extra-gene / anomaly candidates to prioritize for RGI lab sequencing,
-    with a Null-Clutch uniformity indicator.
+  - Tab 1 (Identify Single Snake): v4 ConvNeXt-Large multi-label morph identifier
+    (base head with flip TTA + val-recalibrated thresholds & Platt Bayesian calibration),
+    optional extra head/belly angles, and optional Sire & Dam Mendelian filtering.
+  - Tab 2 (Clutch Screening, 2–10 Hatchlings): v4 `ClutchDifferentialNet` jointly
+    encodes 2–10 sibling hatchlings through a trained Residual Cross-Sibling Transformer
+    to cancel shared clutch lighting/background/base-combo effects, then applies exact
+    Mendelian genetics + calibrated Bayesian triage to rank the top 1–2 extra-gene /
+    anomaly candidates before lab shed sequencing, with a calibrated Null-Clutch check.
 
 Supports Hugging Face ZeroGPU, dedicated CUDA GPUs, and CPU execution seamlessly.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -53,13 +54,14 @@ from src.mendelian import (
 )
 from src.model import load_model_from_checkpoint
 from src.transforms import get_eval_transform, predict_probs_tta
+from v4.model import ClutchDifferentialNet, load_v4_checkpoint
 
 USE_OPTIMIZED_THRESHOLD = True
 TTA_MODE_ENV = os.getenv("TTA_MODE")
 
 REPO_ID = os.getenv("HF_REPO_ID", "samfhy/morphmarket_model")
-MODEL_FILENAME = os.getenv("MODEL_FILENAME", "v3_convnext_large_best.pt")
-THRESHOLDS_FILENAME = os.getenv("THRESHOLDS_FILENAME", "v3_convnext_large_thresholds.json")
+MODEL_FILENAME = os.getenv("MODEL_FILENAME", "v4_clutch_diff_best.pt")
+THRESHOLDS_FILENAME = os.getenv("THRESHOLDS_FILENAME", "v4_clutch_diff_thresholds.json")
 LOCAL_MODEL_PATH = os.getenv("LOCAL_MODEL_PATH")
 LOCAL_THRESHOLDS_PATH = os.getenv("LOCAL_THRESHOLDS_PATH")
 LOCAL_CALIBRATION_PATH = os.getenv("LOCAL_CALIBRATION_PATH")
@@ -73,18 +75,46 @@ thresholds_path = LOCAL_THRESHOLDS_PATH or hf_hub_download(
     repo_id=REPO_ID, filename=THRESHOLDS_FILENAME, token=hf_token
 )
 
+
+def _load_any_model(path: str) -> tuple[torch.nn.Module, dict[str, Any], bool]:
+    """Load v4 ClutchDifferentialNet or v3/legacy MorphClassifier on CPU for ZeroGPU startup."""
+    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    is_v4 = (
+        isinstance(ckpt, dict)
+        and (
+            int(ckpt.get("format_version", 0)) == 4
+            or any(k.startswith("clutch_head.") for k in ckpt.get("model_state_dict", {}))
+        )
+    )
+    del ckpt
+    if is_v4:
+        m, meta_dict = load_v4_checkpoint(path, device="cpu", use_ema=False)
+        return m, meta_dict, True
+    m, meta_dict = load_model_from_checkpoint(path, device="cpu", weights="auto")
+    return m, meta_dict, False
+
+
 # Load weights on CPU at module scope so ZeroGPU's CPU-only main process never
 # initializes CUDA during startup. Inside @spaces.GPU handlers, the model moves
 # to the active GPU device once per worker.
-model, meta = load_model_from_checkpoint(model_path, device="cpu", weights="auto")
-labels: list[str] = meta["labels"]
+model, meta, IS_V4 = _load_any_model(model_path)
+labels: list[str] = list(meta["labels"])
 
 with open(thresholds_path, "r", encoding="utf-8") as f:
     optimal_thresholds: dict[str, float] = json.load(f)
 
-calibration = load_calibration(LOCAL_CALIBRATION_PATH) if LOCAL_CALIBRATION_PATH else load_calibration()
+_REPO_ROOT = Path(__file__).resolve().parent
+_DEFAULT_CAL_PATH = str(
+    _REPO_ROOT / "src" / ("v4_calibration.json" if IS_V4 else "v3_calibration.json")
+)
+calibration = load_calibration(LOCAL_CALIBRATION_PATH or _DEFAULT_CAL_PATH) or load_calibration()
+CAL_BASE = calibration.get("base", calibration) if calibration else None
+CAL_CLUTCH = calibration.get("clutch", calibration) if calibration else None
 PRIOR_WEIGHT = float(calibration.get("recommended_prior_weight", 0.75)) if calibration else 0.75
+CLUTCH_PRIOR_WEIGHT = float(calibration.get("clutch_prior_weight", 0.65 if IS_V4 else PRIOR_WEIGHT)) if calibration else 0.65
 LLR_SCALE = float(calibration.get("recommended_llr_scale", 1.0)) if calibration else 1.0
+STRONG_SPREAD_THRESH = 4.0 if IS_V4 else 2.5
+MODERATE_SPREAD_THRESH = 2.2 if IS_V4 else 1.2
 
 eval_transform = get_eval_transform(
     image_size=meta["image_size"],
@@ -106,8 +136,16 @@ def _extract_file_path(fobj: Any) -> str | None:
     return getattr(fobj, "name", None)
 
 
-def _run_model_probs(images: list[Image.Image]) -> np.ndarray:
-    """Run batched inference with TTA; returns float32 array of shape (len(images), len(labels))."""
+def _encode_batch_tta(
+    images: list[Image.Image],
+) -> tuple[torch.Tensor | None, torch.Tensor | None, np.ndarray]:
+    """Run batched inference with TTA on GPU/CPU.
+
+    Returns:
+      - feats_tta: (N, C) float32 tensor on active device (None for v3/legacy)
+      - z_base_tta: (N, K) float32 tensor on active device (None for v3/legacy)
+      - probs_base: (N, K) float32 numpy array of single-snake probabilities
+    """
     run_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if next(model.parameters()).device != run_device:
         model.to(run_device)
@@ -118,14 +156,66 @@ def _run_model_probs(images: list[Image.Image]) -> np.ndarray:
     )
 
     with torch.inference_mode():
-        if run_device.type == "cuda":
-            amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-            with torch.autocast("cuda", dtype=amp_dtype):
+        if not IS_V4 or not isinstance(model, ClutchDifferentialNet):
+            if run_device.type == "cuda":
+                amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+                with torch.autocast("cuda", dtype=amp_dtype):
+                    _, probs = predict_probs_tta(model, batch, tta_mode=tta_mode)
+            else:
                 _, probs = predict_probs_tta(model, batch, tta_mode=tta_mode)
-        else:
-            _, probs = predict_probs_tta(model, batch, tta_mode=tta_mode)
+            return None, None, probs.float().cpu().numpy()
 
-    return probs.float().cpu().numpy()
+        # v4 ClutchDifferentialNet: collect flip-averaged features + base logits
+        def _fwd(x_in: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+            if run_device.type == "cuda":
+                amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+                with torch.autocast("cuda", dtype=amp_dtype):
+                    f_out, z_out = model.encode_images(x_in)
+            else:
+                f_out, z_out = model.encode_images(x_in)
+            return f_out.float(), z_out.float()
+
+        views = [batch]
+        if tta_mode == "hflip":
+            views.append(torch.flip(batch, dims=[3]))
+        elif tta_mode == "hvflip":
+            views.extend([
+                torch.flip(batch, dims=[3]),
+                torch.flip(batch, dims=[2]),
+                torch.flip(batch, dims=[2, 3]),
+            ])
+        elif tta_mode != "none":
+            raise ValueError(f"Unknown tta_mode '{tta_mode}'")
+
+        feats_acc: torch.Tensor | None = None
+        zb_acc: torch.Tensor | None = None
+        pb_acc: torch.Tensor | None = None
+        inv_n = 1.0 / len(views)
+        for v in views:
+            fv, zv = _fwd(v)
+            pv = torch.sigmoid(zv)
+            feats_acc = fv * inv_n if feats_acc is None else feats_acc + fv * inv_n
+            zb_acc = zv * inv_n if zb_acc is None else zb_acc + zv * inv_n
+            pb_acc = pv * inv_n if pb_acc is None else pb_acc + pv * inv_n
+
+        assert feats_acc is not None and zb_acc is not None and pb_acc is not None
+        return feats_acc, zb_acc, pb_acc.cpu().numpy()
+
+
+def _run_clutch_probs(images: list[Image.Image]) -> tuple[np.ndarray, np.ndarray | None]:
+    """Encode N sibling hatchlings and run v4's Cross-Sibling Residual Transformer."""
+    feats_tta, z_base_tta, probs_base = _encode_batch_tta(images)
+    if not IS_V4 or not isinstance(model, ClutchDifferentialNet) or feats_tta is None or z_base_tta is None:
+        return probs_base, None
+
+    with torch.inference_mode():
+        clutch_mask = torch.ones((1, len(images)), dtype=torch.bool, device=feats_tta.device)
+        z_final, _, delta_z = model.forward_clutch_features(
+            feats_tta.unsqueeze(0), z_base_tta.unsqueeze(0), clutch_mask
+        )
+        probs_final = torch.sigmoid(z_final[0]).float().cpu().numpy()
+        delta_z_np = delta_z[0].float().cpu().numpy()
+    return probs_final, delta_z_np
 
 
 def _format_single_mendelian_md(
@@ -168,25 +258,25 @@ def _format_single_mendelian_md(
                 status += " *(subtle — belly/head angle or shed test helps)*"
             lines.append(f"| {m} | {pr * 100:.0f}% | {po * 100:.1f}% | {status} |")
     elif not mendelian["guaranteed"]:
-        lines.append("- Both parents are wild-type (`Normal`) across the 37 tracked morphs.")
+        lines.append(f"- Both parents are wild-type (`Normal`) across the {len(labels)} tracked morphs.")
 
     if mendelian["possible_hets"]:
         het_notes = []
         for m, hprob in sorted(mendelian["possible_hets"].items()):
-            # Only show possible het if not called visual
             if float(post_probs[lbl_to_i[m]]) < 0.50:
                 het_notes.append(f"**{hprob * 100:.0f}% Het {m}**")
         if het_notes:
             lines.append("")
             lines.append(
-                f"- **Possible silent recessive carriers** *(not visible in photos — requires shed DNA test)*: "
+                "- **Possible silent recessive carriers** *(not visible in photos — requires shed DNA test)*: "
                 + ", ".join(het_notes)
             )
 
     n_elim = len(mendelian["impossible"])
+    engine_lbl = "v4 ConvNeXt-Large" if IS_V4 else "v3 ConvNeXt-Large"
     lines.append(
-        f"\n*Filtered out {n_elim} biologically impossible morphs using exact Mendelian inheritance "
-        f"and post-hoc Platt Bayesian calibration (no retraining).* "
+        f"\n*Powered by {engine_lbl} + exact Mendelian inheritance & Platt Bayesian calibration "
+        f"({n_elim} biologically impossible morphs filtered out).* "
     )
     return "\n".join(lines)
 
@@ -214,7 +304,7 @@ def predict_single(
     if not images:
         return {}, "Upload a photo to run morph identification."
 
-    probs_batch = _run_model_probs(images)
+    _, _, probs_batch = _encode_batch_tta(images)
     # Average probabilities across all uploaded angles of the same snake
     mean_probs = probs_batch.mean(axis=0)
 
@@ -224,20 +314,19 @@ def predict_single(
     ])
 
     if not has_parents:
-        # Exact original blind v3 mode
         prediction_dict: dict[str, float] = {}
         for i, label in enumerate(labels):
             thresh = optimal_thresholds.get(label, 0.5) if USE_OPTIMIZED_THRESHOLD else 0.5
             if float(mean_probs[i]) >= thresh:
                 prediction_dict[label] = float(mean_probs[i])
+        engine_lbl = "**v4 ConvNeXt-Large**" if IS_V4 else "**v3 ConvNeXt-Large**"
         note = (
-            f"Ran **blind mode** across all {len(labels)} morphs ({len(images)} photo(s)). "
+            f"Ran {engine_lbl} **blind mode** across all {len(labels)} morphs ({len(images)} photo(s)). "
             "Tip: expand **Optional: Sire & Dam Morphs** on the left to eliminate impossible genes "
             "and boost accuracy on subtle or allelic-twin morphs."
         )
         return prediction_dict, note
 
-    # Mendelian parent-conditioned Bayesian mode
     mendelian = compute_mendelian_offspring_priors(
         labels=labels,
         sire_visual=sire_visual or (),
@@ -251,7 +340,7 @@ def predict_single(
         mean_probs,
         labels=labels,
         mendelian=mendelian,
-        calibration=calibration,
+        calibration=CAL_BASE,
         llr_scale=LLR_SCALE,
         prior_weight=PRIOR_WEIGHT,
         enable_twin_transfer=False,
@@ -265,13 +354,11 @@ def predict_single(
         if float(post[i]) >= 0.50:
             prediction_dict[label] = float(post[i])
 
-    # Include Normal only if no mutant morph was called >= 0.50 and Normal is plausible
     if not prediction_dict and "Normal" in labels:
         ni = labels.index("Normal")
         if mendelian["priors"]["Normal"] > 1e-9:
             prediction_dict["Normal"] = float(post[ni])
 
-    # If still empty (e.g. every segregating morph sat between 0.25 and 0.49), surface top possible
     if not prediction_dict:
         poss = [(labels[i], float(post[i])) for i in range(len(labels)) if mendelian["priors"][labels[i]] > 1e-9]
         poss.sort(key=lambda x: -x[1])
@@ -327,7 +414,7 @@ def predict_clutch(
     else:
         trunc_note = ""
 
-    probs_mat = _run_model_probs(images)
+    probs_mat, delta_z_mat = _run_clutch_probs(images)
 
     has_parents = any([
         sire_visual, sire_hets, sire_supers,
@@ -343,7 +430,6 @@ def predict_clutch(
         dam_supers=dam_supers or (),
     )
     if not has_parents:
-        # Without parent info, keep uniform fallback priors (unmasked) so screen_clutch still runs
         mendelian = {
             "priors": {m: 0.5 for m in labels},
             "guaranteed": [],
@@ -351,7 +437,7 @@ def predict_clutch(
             "impossible": [],
             "possible_hets": {},
             "warnings": [
-                "No Sire/Dam morphs were entered — running unguided across all 37 morphs. "
+                f"No Sire/Dam morphs were entered — running unguided across all {len(labels)} morphs. "
                 "Entering confirmed parent morphs improves Top-2 clutch screening recall by +10 to +12 points."
             ],
         }
@@ -361,14 +447,16 @@ def predict_clutch(
         raw_probs_matrix=probs_mat,
         labels=labels,
         mendelian=mendelian,
-        calibration=calibration,
+        calibration=CAL_CLUTCH,
         llr_scale=LLR_SCALE,
-        prior_weight=PRIOR_WEIGHT if has_parents else 0.0,
+        prior_weight=CLUTCH_PRIOR_WEIGHT if has_parents else 0.0,
         enable_twin_transfer=False,
+        strong_spread_thresh=STRONG_SPREAD_THRESH,
+        moderate_spread_thresh=MODERATE_SPREAD_THRESH,
     )
 
-    # Build verdict markdown
-    verdict_lines = [trunc_note + f"### Clutch Triage Summary ({result['n_babies']} Hatchlings)"]
+    engine_tag = "v4 Same-Clutch Differential Transformer (`ClutchDifferentialNet`)" if (IS_V4 and delta_z_mat is not None) else "v3 ConvNeXt-Large"
+    verdict_lines = [trunc_note + f"### Clutch Triage Summary ({result['n_babies']} Hatchlings — {engine_tag})"]
     verdict_lines.append(f"**{result['clutch_verdict']}**")
     if result["guaranteed_morphs"]:
         verdict_lines.append(f"- **Guaranteed in every baby (100%):** {', '.join(result['guaranteed_morphs'])}")
@@ -380,16 +468,19 @@ def predict_clutch(
     for w in result["warnings"]:
         verdict_lines.append(f"> **Note:** {w}")
 
-    # Ranked gallery (top sequencing candidate first!)
     gallery_items: list[tuple[Image.Image, str]] = []
     baby_table_rows = []
     for row in result["ranked_babies"]:
         bi = row["baby_idx"]
         standout_txt = "; ".join(row["standout_details"]) if row["standout_details"] else (
-            f"{row['top_standout_gene']} (+{row['top_standout_excess_llr']:.1f} LLR)" if row["top_standout_gene"] else "—"
+            f"{row['top_standout_gene']} ({row['top_standout_excess_llr']:+.1f} LLR)" if row["top_standout_gene"] else "—"
         )
         uncertain_txt = ", ".join(row["uncertain_details"]) if row["uncertain_details"] else "—"
-        tag = "TOP LAB PICK" if row["rank"] <= min(2, result["n_babies"] - 1) and result["max_llr_spread"] >= 1.2 else f"Rank #{row['rank']}"
+        tag = (
+            "TOP LAB PICK"
+            if row["rank"] <= min(2, result["n_babies"] - 1) and result["max_llr_spread"] >= MODERATE_SPREAD_THRESH
+            else f"Rank #{row['rank']}"
+        )
         caption = f"#{row['rank']} ({tag}) | {row['baby_name']} | {row['called_str']} | Score {row['triage_score']:.2f}"
         gallery_items.append((images[bi], caption))
         baby_table_rows.append({
@@ -404,7 +495,7 @@ def predict_clutch(
 
     gene_table_rows = []
     for g in result["gene_summaries"]:
-        if not has_parents and g["max_posterior"] < 0.25 and g["llr_spread"] < 1.5:
+        if not has_parents and g["max_posterior"] < 0.25 and g["llr_spread"] < MODERATE_SPREAD_THRESH:
             continue
         note = "Subtle in 3–5 gene stacks (belly/head shot or shed test helps)" if g["is_subtle_in_stacks"] else ""
         gene_table_rows.append({
@@ -479,13 +570,18 @@ example_rows = [
     ["ivory.png"],
 ]
 existing_examples = [row for row in example_rows if os.path.exists(row[0])]
+_MODEL_DESC = (
+    "**v4 Same-Clutch Differential (`ClutchDifferentialNet` — ConvNeXt-Large + Cross-Sibling Transformer)**"
+    if IS_V4
+    else "**v3 ConvNeXt-Large**"
+)
 
-with gr.Blocks(title="Ball Python Morph Identifier & Clutch Screener") as demo:
-    gr.Markdown("# Ball Python Morph Identifier & Clutch Screener")
+with gr.Blocks(title="Ball Python Morph Identifier & v4 Clutch Screener") as demo:
+    gr.Markdown("# Ball Python Morph Identifier & v4 Clutch Screener")
     gr.Markdown(
-        "Identify ball python morphs from photos with our **v3 ConvNeXt-Large** model, "
+        f"Identify ball python morphs from photos with our {_MODEL_DESC} model, "
         "optionally guided by **confirmed Sire & Dam Mendelian genetics**, or screen an entire "
-        "**2–10 hatchling clutch** to prioritize which babies to send for lab shed sequencing."
+        "**2–10 hatchling clutch** jointly across siblings to prioritize which babies to send for lab shed sequencing."
     )
 
     with gr.Accordion(f"Click here to show all {len(labels)} identifiable morphs", open=False):
@@ -527,10 +623,11 @@ with gr.Blocks(title="Ball Python Morph Identifier & Clutch Screener") as demo:
         # -------------------- TAB 2: CLUTCH SCREENING (2-10 HATCHLINGS) --------------------
         with gr.Tab("Clutch Screening (2–10 Hatchlings)"):
             gr.Markdown(
-                "### Early Screening Before Lab Shed Sequencing\n"
+                "### Early Screening Before Lab Shed Sequencing (v4 Cross-Sibling Transformer)\n"
                 "Upload **2 to 10 hatchling photos** (1 photo per baby from the same clutch, ideally under similar lighting) "
-                "and enter the confirmed **Sire & Dam morphs**. The screener compares siblings jointly along each segregating "
-                "parent gene and ranks the strongest extra-gene / anomaly candidates so you can prioritize which 1–2 sheds to send to a lab."
+                "and enter the confirmed **Sire & Dam morphs**. The v4 Cross-Sibling Transformer compares siblings directly "
+                "against their clutch baseline to cancel lighting/background variation and ranks the strongest extra-gene "
+                "candidates so you can prioritize which 1–2 sheds to send to a lab."
             )
             with gr.Row():
                 with gr.Column(scale=1):
