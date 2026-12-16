@@ -312,6 +312,7 @@ def main() -> None:
     p.add_argument("--num-workers", type=int, default=4)
     p.add_argument("--eval-batch-size", type=int, default=64)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--patience", type=int, default=4, help="Early-stop a stage after N epochs without a new best (0 disables)")
     p.add_argument("--max-steps-per-epoch", type=int, default=0, help=">0 caps steps/epoch for local smoke testing")
     p.add_argument("--resume", type=Path, default=None, help="Resume from an existing v4 last.pt checkpoint")
     args = p.parse_args()
@@ -471,6 +472,7 @@ def main() -> None:
         total_opt_steps = opt_steps_per_ep * n_epochs
         warmup_steps = max(1, int(0.10 * total_opt_steps))
         opt_step = 0
+        no_improve = 0
 
         for ep in range(1, n_epochs + 1):
             global_epoch += 1
@@ -603,7 +605,13 @@ def main() -> None:
                 }
                 torch.save(best_payload, args.out_dir / "best.pt")
                 best_summary = dict(row)
+                no_improve = 0
                 print(f"    -> NEW BEST saved ({cand_src}/{cand_mode}, comp={best_score:.5f})", flush=True)
+            else:
+                no_improve += 1
+                if args.patience > 0 and no_improve >= args.patience:
+                    print(f"    -> Early stopping {stage_name}: no improvement for {no_improve} epochs.", flush=True)
+                    break
 
     # ---------------- Final Head-to-Head Gold Test Evaluation ----------------
     print("\n================ FINAL GOLD TEST EVALUATION (best.pt) ================", flush=True)
