@@ -138,6 +138,14 @@ def compute_mendelian_offspring_priors(
     ss = {MORPH_ALIASES.get(m, m) for m in sire_supers if MORPH_ALIASES.get(m, m) in label_set and MORPH_ALIASES.get(m, m) not in HOMOZYGOUS_LETHAL}
     ds = {MORPH_ALIASES.get(m, m) for m in dam_supers if MORPH_ALIASES.get(m, m) in label_set and MORPH_ALIASES.get(m, m) not in HOMOZYGOUS_LETHAL}
 
+    # If a caller passes "Super Banana" / "Super Coral Glow" in visual (not a standalone class),
+    # promote its base morph into homozygous-super flags when eligible.
+    for raw_list, sup_set in ((sire_visual, ss), (dam_visual, ds)):
+        for m in raw_list:
+            canon = MORPH_ALIASES.get(m, m)
+            if canon == "Super Banana" and canon not in label_set and "Banana" in label_set:
+                sup_set.add("Banana")
+
     # Normalize explicit "Super <Morph>" selections into both visual and homozygous-super flags
     warnings: list[str] = []
     active_dosage: dict[str, str] = {}
