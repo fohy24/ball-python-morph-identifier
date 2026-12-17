@@ -54,10 +54,11 @@ from v4.dataset import (
     build_clutch_records,
     collate_clutches,
     load_masks_for_ids,
+    normalize_visual_traits,
 )
 from v4.eval_real_clutches import eval_multilabel_classification, eval_real_clutch_screening, l2_norm
-from v4.losses import ClutchDifferentialLoss, L2SPAnchor
-from v4.model import ClutchDifferentialNet, build_v4_from_v3_checkpoint
+from v4.losses import ClutchDifferentialLoss, L2SPAnchor, masked_to_raw_distill_loss
+from v4.model import VIEW_TO_ID, ClutchDifferentialNet, build_v4_from_v3_checkpoint
 
 
 def seed_everything(seed: int) -> None:
@@ -98,7 +99,7 @@ def build_v4_param_groups(
         if not p.requires_grad:
             continue
         wd = 0.0 if _is_no_decay(name, p) else weight_decay
-        if name.startswith("clutch_head."):
+        if name.startswith(("clutch_head.", "view_pooler.")):
             lr = clutch_head_lr
         elif name.startswith("base_model.head."):
             lr = base_head_lr
@@ -123,7 +124,7 @@ def cosine_lr_factor(step: int, total_steps: int, warmup_steps: int, min_factor:
     return min_factor + 0.5 * (1.0 - min_factor) * (1.0 + math.cos(math.pi * prog))
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def evaluate_v4_on_split(
     model: ClutchDifferentialNet,
     meta: dict[str, Any],
@@ -137,15 +138,21 @@ def evaluate_v4_on_split(
     batch_size: int = 64,
     num_workers: int = 2,
     eval_raw_also: bool = True,
+    verdicts: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Run exact multi-photo pooled + full-clutch inference on a dataframe of usable clutches."""
     model.eval()
+    if verdicts is None:
+        verdicts = ("keep_dorsal", "keep_belly", "keep_head") if getattr(model, "use_view_embed", False) else ("keep_dorsal",)
     eval_lids = set(df_eval["morphmarket_id"].astype(str))
-    qa_sub = qa_df[(qa_df["qa_verdict"] == "keep_dorsal") & (qa_df["morphmarket_id"].astype(str).isin(eval_lids))]
+    qa_sub = qa_df[(qa_df["qa_verdict"].isin(verdicts)) & (qa_df["morphmarket_id"].astype(str).isin(eval_lids))]
     qa_sub = qa_sub.sort_values(["morphmarket_id", "img_idx"]).reset_index(drop=True)
+    # Only evaluate listings that have at least one dorsal anchor photo
+    dorsal_lids = set(qa_sub.loc[qa_sub["qa_verdict"] == "keep_dorsal", "morphmarket_id"].astype(str))
+    qa_sub = qa_sub[qa_sub["morphmarket_id"].astype(str).isin(dorsal_lids)].reset_index(drop=True)
     records = [
-        (str(iid), str(mid), str(images_dir / str(f)))
-        for iid, mid, f in zip(qa_sub["image_id"], qa_sub["morphmarket_id"], qa_sub["file"])
+        (str(iid), str(mid), str(images_dir / str(f)), VIEW_TO_ID.get(str(v), 0))
+        for iid, mid, f, v in zip(qa_sub["image_id"], qa_sub["morphmarket_id"], qa_sub["file"], qa_sub["qa_verdict"])
     ]
 
     def _run_mode(use_masks: bool):
@@ -169,16 +176,32 @@ def evaluate_v4_on_split(
             all_feat[idxs_np] = feat.float().cpu().numpy()
             all_zb[idxs_np] = zb.float().cpu().numpy()
 
-        # Pool features & base logits per listing across its dorsal photos
-        b_feat: dict[str, list[np.ndarray]] = defaultdict(list)
-        b_zb: dict[str, list[np.ndarray]] = defaultdict(list)
-        for i, (_, mid, _) in enumerate(records):
-            b_feat[mid].append(all_feat[i])
-            b_zb[mid].append(all_zb[i])
+        # Pool features & base logits per listing (view-aware attention if enabled, else mean across dorsal)
+        b_idxs: dict[str, list[int]] = defaultdict(list)
+        for i, (_, mid, _, _) in enumerate(records):
+            b_idxs[mid].append(i)
 
-        feat_by_lid = {mid: np.mean(vs, axis=0) for mid, vs in b_feat.items()}
-        zb_by_lid = {mid: np.mean(vs, axis=0) for mid, vs in b_zb.items()}
-        emb_by_lid = {mid: l2_norm(v) for mid, v in feat_by_lid.items()}
+        feat_by_lid: dict[str, np.ndarray] = {}
+        zb_by_lid: dict[str, np.ndarray] = {}
+        emb_by_lid: dict[str, np.ndarray] = {}
+        for mid, idxs_l in b_idxs.items():
+            f_arr = all_feat[idxs_l]
+            z_arr = all_zb[idxs_l]
+            if model.view_pooler is not None:
+                v_arr = np.array([records[k][3] for k in idxs_l], dtype=np.int64)
+                pf_t, pz_t = model.view_pooler.pool_listing_views(
+                    torch.from_numpy(f_arr).to(device),
+                    torch.from_numpy(z_arr).to(device),
+                    torch.from_numpy(v_arr).to(device),
+                )
+                mf = pf_t.cpu().numpy()
+                mz = pz_t.cpu().numpy()
+            else:
+                mf = np.mean(f_arr, axis=0)
+                mz = np.mean(z_arr, axis=0)
+            feat_by_lid[mid] = mf
+            zb_by_lid[mid] = mz
+            emb_by_lid[mid] = l2_norm(mf)
 
         # Run ClutchContextHead on every full clutch (zero subsampling!)
         zf_by_lid: dict[str, np.ndarray] = {}
@@ -291,24 +314,43 @@ def main() -> None:
     p.add_argument("--num-heads", type=int, default=8)
     p.add_argument("--num-layers", type=int, default=2)
     p.add_argument("--dropout", type=float, default=0.2)
+    p.add_argument("--use-multiview", action="store_true",
+                   help="Enable v4.1 MultiViewPooler (dorsal + belly + head per-morph attention pooling)")
+    p.add_argument("--d-view", type=int, default=128)
+    p.add_argument("--max-views-per-sib", type=int, default=2)
+    p.add_argument("--aux-view-drop-prob", type=float, default=0.25)
+
+    # Loss weights & regularization
+    p.add_argument("--w-null", type=float, default=0.45)
+    p.add_argument("--rgi-boost", type=float, default=1.8)
+    p.add_argument("--pair-loss-cap", type=float, default=4.0,
+                   help="Smooth tanh cap on non-both-RGI pairwise margin loss (0 disables)")
+    p.add_argument("--w-distill", type=float, default=0.30,
+                   help="Masked->Raw self-distillation loss weight (0 disables)")
+    p.add_argument("--distill-prob", type=float, default=0.25,
+                   help="Fraction of masked training views paired with an identical-aug raw view for distillation")
 
     # Training schedule
-    p.add_argument("--stage1-epochs", type=int, default=8)
-    p.add_argument("--stage2-epochs", type=int, default=12)
+    p.add_argument("--stage1-epochs", type=int, default=6)
+    p.add_argument("--stage2-epochs", type=int, default=8)
     p.add_argument("--batch-clutches", type=int, default=4, help="Clutches per micro-batch")
     p.add_argument("--grad-accum", type=int, default=2, help="Micro-batches per optimizer step")
     p.add_argument("--max-sibs", type=int, default=8, help="Max siblings sampled per clutch per step")
-    p.add_argument("--usable-oversample", type=int, default=2, help="Oversample usable >=3-sib clutches per epoch")
-    p.add_argument("--mask-prob", type=float, default=0.85)
+    p.add_argument("--usable-oversample", type=int, default=1, help="Oversample usable >=3-sib clutches per epoch")
+    p.add_argument("--mask-prob", type=float, default=0.80)
     p.add_argument("--stage1-lr", type=float, default=3e-4)
-    p.add_argument("--stage2-backbone-lr", type=float, default=1.5e-5)
+    p.add_argument("--stage2-backbone-lr", type=float, default=6e-6)
     p.add_argument("--stage2-head-lr", type=float, default=1.5e-4)
+    p.add_argument("--freeze-early-stages", type=int, default=0,
+                   help="Keep backbone stages <= N frozen in Stage 2 (e.g. 2 freezes ConvNeXt stem + stages 0-1)")
     p.add_argument("--layer-decay", type=float, default=0.75)
     p.add_argument("--weight-decay", type=float, default=1e-2)
-    p.add_argument("--l2sp-weight", type=float, default=1e-4)
+    p.add_argument("--l2sp-weight", type=float, default=0.05,
+                   help="True L2-SP weight (0.5 * w * sum((w-w0)^2); v4.0 bug had 1e-4/N ~ 0)")
     p.add_argument("--ema-decay", type=float, default=0.995)
     p.add_argument("--grad-ckpt", action="store_true", default=True)
     p.add_argument("--no-grad-ckpt", dest="grad_ckpt", action="store_false")
+    p.add_argument("--save-fp32-best", action="store_true", help="Save best.pt in fp32 instead of compact fp16")
     p.add_argument("--num-workers", type=int, default=4)
     p.add_argument("--eval-batch-size", type=int, default=64)
     p.add_argument("--seed", type=int, default=42)
@@ -322,7 +364,7 @@ def main() -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     paths = resolve_paths(args)
 
-    print(f"=== v4 Same-Clutch Differential Training on {device} ===", flush=True)
+    print(f"=== v4.1 Same-Clutch Differential Training on {device} (multiview={args.use_multiview}) ===", flush=True)
     model, meta = build_v4_from_v3_checkpoint(
         str(args.v3_ckpt),
         device=device,
@@ -330,10 +372,13 @@ def main() -> None:
         num_heads=args.num_heads,
         num_layers=args.num_layers,
         dropout=args.dropout,
+        use_view_embed=args.use_multiview,
+        d_view=args.d_view,
     )
     if args.grad_ckpt:
         model.set_grad_checkpointing(True)
     labels = meta["labels"]
+    print(f"Loaded base checkpoint: {len(labels)} morph labels | model={meta['model_name']} | img={meta['image_size']}px", flush=True)
 
     # Load thresholds (fallback 0.5 if file absent)
     if args.v3_thresholds.exists():
@@ -342,12 +387,15 @@ def main() -> None:
     else:
         thresholds = np.full(len(labels), 0.5, dtype=np.float32)
 
+    active_verdicts = ("keep_dorsal", "keep_belly", "keep_head") if args.use_multiview else ("keep_dorsal",)
+
     # Build train clutches & load BiRefNet masks
     train_clutches, train_img_ids = build_clutch_records(
         paths["listings_csv"], paths["splits_csv"], paths["qa_parquet"], paths["images_dir"],
-        labels=labels, split="train", min_siblings=1, usable_oversample=args.usable_oversample,
+        labels=labels, split="train", verdicts=active_verdicts,
+        min_siblings=1, usable_oversample=args.usable_oversample, drop_contradictions=True,
     )
-    # Prepare eval dataframes (val, test, rgi_val_test)
+    # Prepare eval dataframes (val, test, rgi_val_test) with Coral Glow -> Banana alias normalization
     df_all = pd.read_csv(paths["listings_csv"], dtype={"morphmarket_id": str, "clutch_id": str})
     sp_all = pd.read_csv(paths["splits_csv"], dtype={"morphmarket_id": str, "clutch_id": str})
     qa_df = pd.read_parquet(paths["qa_parquet"])
@@ -355,20 +403,20 @@ def main() -> None:
         sp_all[["morphmarket_id", "v4_split", "in_usable_clutch", "clutch_v3_clean", "seller_v3_clean"]],
         on="morphmarket_id", how="inner",
     )
-    df_all["vis_list"] = df_all["own_traits_visual"].apply(lambda s: json.loads(s) if isinstance(s, str) and s.strip() else ["Normal"])
+    df_all["vis_list"] = df_all["own_traits_visual"].apply(lambda s: normalize_visual_traits(s)[0])
     df_all["vis_set"] = df_all["vis_list"].apply(frozenset)
 
     df_val = df_all[(df_all["v4_split"] == "val") & (df_all["in_usable_clutch"] == True)].copy()
     df_test = df_all[(df_all["v4_split"] == "test") & (df_all["in_usable_clutch"] == True)].copy()
     eval_img_ids = set(
         qa_df.loc[
-            (qa_df["qa_verdict"] == "keep_dorsal")
+            (qa_df["qa_verdict"].isin(active_verdicts))
             & (qa_df["morphmarket_id"].astype(str).isin(set(df_val["morphmarket_id"]) | set(df_test["morphmarket_id"]))),
             "image_id",
         ].astype(str)
     )
     all_needed_masks = train_img_ids | eval_img_ids
-    print(f"Loading BiRefNet masks for {len(all_needed_masks):,} dorsal images ...", flush=True)
+    print(f"Loading BiRefNet masks for {len(all_needed_masks):,} images (verdicts={active_verdicts}) ...", flush=True)
     masks_lookup, fallbacks_lookup = load_masks_for_ids(paths["masks_dir"], all_needed_masks)
     print(f"Loaded {len(masks_lookup):,} masks | train clutches={len(train_clutches):,} | val usable clutches={df_val['clutch_id'].nunique()} | test usable clutches={df_test['clutch_id'].nunique()}", flush=True)
 
@@ -383,6 +431,9 @@ def main() -> None:
         labels=labels,
         max_sibs=args.max_sibs,
         mask_prob=args.mask_prob,
+        max_views_per_sib=args.max_views_per_sib if args.use_multiview else 1,
+        aux_view_drop_prob=args.aux_view_drop_prob,
+        distill_prob=args.distill_prob if args.w_distill > 0.0 else 0.0,
     )
     train_dl = DataLoader(
         train_ds,
@@ -395,8 +446,17 @@ def main() -> None:
         drop_last=False,
     )
 
-    criterion = ClutchDifferentialLoss(labels=labels).to(device)
-    l2sp_anchor = L2SPAnchor(model.base_model.backbone, weight=args.l2sp_weight)
+    criterion = ClutchDifferentialLoss(
+        labels=labels,
+        w_null=args.w_null,
+        rgi_boost=args.rgi_boost,
+        pair_loss_cap=args.pair_loss_cap,
+    ).to(device)
+    # Capture L2-SP anchor strictly from the initial base checkpoint (before --resume overwrites weights!)
+    model.set_backbone_trainable(True, freeze_early_stages=args.freeze_early_stages)
+    l2sp_anchor = L2SPAnchor(model.base_model.backbone, weight=args.l2sp_weight, fp32_ref=True, only_trainable=True)
+    if args.l2sp_weight > 0.0:
+        print(f"L2-SP anchor ready: {l2sp_anchor.num_anchored/1e6:.1f}M trainable backbone params anchored (weight={args.l2sp_weight}, freeze_early_stages={args.freeze_early_stages})", flush=True)
 
     best_score = -1.0
     best_summary: dict[str, Any] = {}
@@ -441,7 +501,11 @@ def main() -> None:
             continue
 
         print(f"\n================ {stage_name.upper()} ({n_epochs} epochs, backbone_trainable={unfreeze_backbone}) ================", flush=True)
-        model.set_backbone_trainable(trainable=unfreeze_backbone, base_head_trainable=True)
+        model.set_backbone_trainable(
+            trainable=unfreeze_backbone,
+            base_head_trainable=True,
+            freeze_early_stages=(args.freeze_early_stages if unfreeze_backbone else 0),
+        )
 
         if not unfreeze_backbone:
             param_groups = build_v4_param_groups(
@@ -465,7 +529,7 @@ def main() -> None:
                 ema.ema.load_state_dict(resumed_ema_state)
                 resumed_ema_state = None
 
-        optimizer = torch.optim.AdamW(param_groups)
+        optimizer = torch.optim.AdamW(param_groups, fused=(device.type == "cuda"))
         base_lrs = [pg["lr"] for pg in optimizer.param_groups]
         steps_per_ep = args.max_steps_per_epoch if args.max_steps_per_epoch > 0 else len(train_dl)
         opt_steps_per_ep = max(1, math.ceil(steps_per_ep / args.grad_accum))
@@ -490,16 +554,38 @@ def main() -> None:
                 flat_imgs = batch["flat_images"].to(device, non_blocking=True)
                 c_idx = batch["clutch_index"].to(device, non_blocking=True)
                 s_idx = batch["slot_index"].to(device, non_blocking=True)
+                v_ids = batch["view_ids"].to(device, non_blocking=True) if args.use_multiview else None
                 targets = batch["targets"].to(device, non_blocking=True)
                 n_genes = batch["n_genes"].to(device, non_blocking=True)
+                rgi_mask = batch["rgi_mask"].to(device, non_blocking=True)
                 delta1 = batch["delta1"].to(device, non_blocking=True)
+                dist_raw = batch["distill_raw_images"]
+                dist_idx = batch["distill_flat_indices"]
+                want_distill = (args.w_distill > 0.0) and (dist_raw is not None) and (dist_idx is not None) and unfreeze_backbone
 
                 with autocast(device_type=device.type, dtype=torch.bfloat16, enabled=(device.type == "cuda")):
-                    z_final, z_base, delta_z, clutch_mask = model(
-                        flat_imgs, c_idx, s_idx, batch["batch_clutches"], batch["max_sibs"]
+                    out = model(
+                        flat_imgs, c_idx, s_idx, batch["batch_clutches"], batch["max_sibs"],
+                        view_ids=v_ids, return_flat=want_distill,
                     )
+                    if want_distill:
+                        z_final, z_base, delta_z, clutch_mask, feat_flat, z_flat = out
+                    else:
+                        z_final, z_base, delta_z, clutch_mask = out
 
-                loss, parts = criterion(z_final, z_base, delta_z, targets, clutch_mask, n_genes, delta1)
+                loss, parts = criterion(z_final, z_base, delta_z, targets, clutch_mask, n_genes, delta1, rgi_mask=rgi_mask)
+
+                if want_distill:
+                    dist_raw_d = dist_raw.to(device, non_blocking=True)
+                    dist_idx_d = dist_idx.to(device, non_blocking=True)
+                    with autocast(device_type=device.type, dtype=torch.bfloat16, enabled=(device.type == "cuda")):
+                        feat_r, z_r = model.encode_images(dist_raw_d)
+                    l_dist = masked_to_raw_distill_loss(feat_r, z_r, feat_flat[dist_idx_d], z_flat[dist_idx_d])
+                    loss = loss + args.w_distill * l_dist
+                    parts["distill"] = float(l_dist.detach().item())
+                else:
+                    parts["distill"] = 0.0
+
                 if unfreeze_backbone and args.l2sp_weight > 0.0:
                     l2sp = l2sp_anchor.penalty(model.base_model.backbone)
                     loss = loss + l2sp
@@ -529,7 +615,7 @@ def main() -> None:
                     break
 
             train_sec = time.perf_counter() - t_ep
-            avg_loss = {k: round(v / max(n_batches, 1), 4) for k, v in running.items()}
+            avg_loss = {k: round(v / max(n_batches, 1), 6 if k == "l2sp" else 4) for k, v in running.items()}
 
             # Validate live model (and EMA in Stage 2) on held-out unseen-seller val clutches (masked pass for 2x speed)
             eval_target_live = evaluate_v4_on_split(
@@ -570,8 +656,8 @@ def main() -> None:
             pd.DataFrame(metrics_rows).to_csv(metrics_csv, index=False)
 
             print(
-                f"  [{stage_name} ep {ep:2d}/{n_epochs}] {train_sec:5.1f}s ({n_snakes_ep:,} snakes) "
-                f"| loss={avg_loss['total']:.3f} (asl={avg_loss['asl_f']:.3f} pair={avg_loss['pair_f']:.3f} null={avg_loss['null']:.3f}) "
+                f"  [{stage_name} ep {ep:2d}/{n_epochs}] {train_sec:5.1f}s ({n_snakes_ep:,} views) "
+                f"| loss={avg_loss['total']:.3f} (asl={avg_loss['asl_f']:.3f} pair={avg_loss['pair_f']:.3f} null={avg_loss['null']:.3f} dist={avg_loss['distill']:.3f} l2sp={avg_loss['l2sp']:.5f}) "
                 f"| VAL({cand_src}/{cand_mode}): comp={cand_dict['composite']:.4f} "
                 f"AUC={cand_dict['clutch_auroc']*100:.1f}% +1={cand_dict['delta1_acc']*100:.1f}% (3+={cand_dict['delta1_3plus_acc']*100:.1f}%) "
                 f"Null={cand_dict['null_auroc']*100:.1f}% mAP={cand_dict['macro_mAP']:.4f}",
@@ -593,6 +679,8 @@ def main() -> None:
             if cand_score > best_score:
                 best_score = cand_score
                 best_state = ema.ema.state_dict() if (cand_src == "ema" and ema is not None) else model.state_dict()
+                if not args.save_fp32_best:
+                    best_state = {k: (v.detach().cpu().half() if v.is_floating_point() else v.detach().cpu()) for k, v in best_state.items()}
                 best_payload = {
                     **meta,
                     "global_epoch": global_epoch,

@@ -27,9 +27,43 @@ from PIL import Image, ImageFile
 from torch.utils.data import Dataset
 from torchvision.transforms import InterpolationMode, v2
 
+from src.mendelian import MORPH_ALIASES
 from src.transforms import PadToSquare
+from v4.model import VIEW_TO_ID
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
+
+
+def normalize_visual_traits(raw: Any) -> tuple[list[str], bool]:
+    """Parse `own_traits_visual`, normalize canonical aliases (Coral Glow -> Banana), and flag contradictions.
+
+    Returns:
+        (traits, has_contradiction) where `has_contradiction` is True if both `<X>` and `Super <X>` appear,
+        or `Normal` co-occurs with a non-Normal morph.
+    """
+    if isinstance(raw, str) and raw.strip():
+        items = json.loads(raw)
+    elif isinstance(raw, (list, tuple, set, frozenset)):
+        items = list(raw)
+    else:
+        items = ["Normal"]
+
+    seen: set[str] = set()
+    out: list[str] = []
+    for m in items:
+        ms = str(m).strip()
+        if not ms:
+            continue
+        ms = MORPH_ALIASES.get(ms, ms)
+        if ms not in seen:
+            seen.add(ms)
+            out.append(ms)
+    if not out:
+        return ["Normal"], False
+
+    has_super_dup = any(g.startswith("Super ") and g[6:] in seen for g in seen)
+    has_norm_mix = ("Normal" in seen) and (len(seen) > 1)
+    return out, (has_super_dup or has_norm_mix)
 
 
 def load_masks_for_ids(masks_dir: Path, needed_ids: set[str]) -> tuple[dict[str, np.ndarray], dict[str, bool]]:
@@ -59,6 +93,7 @@ def build_clutch_records(
     verdicts: tuple[str, ...] = ("keep_dorsal",),
     min_siblings: int = 1,
     usable_oversample: int = 1,
+    drop_contradictions: bool = True,
 ) -> tuple[list[dict[str, Any]], set[str]]:
     """Build per-clutch metadata structures for a split (`train`, `val`, or `test`)."""
     df = pd.read_csv(listings_csv, dtype={"morphmarket_id": str, "clutch_id": str})
@@ -73,16 +108,22 @@ def build_clutch_records(
     df = df[df["v4_split"] == split].copy()
 
     qa_sub = qa[qa["qa_verdict"].isin(verdicts)].sort_values(["morphmarket_id", "img_idx"])
-    imgs_by_lid: dict[str, list[tuple[str, str]]] = {}
-    for mid, iid, fname in zip(qa_sub["morphmarket_id"].astype(str), qa_sub["image_id"].astype(str), qa_sub["file"].astype(str)):
+    imgs_by_lid: dict[str, list[tuple[str, str, int]]] = {}
+    for mid, iid, fname, verd in zip(
+        qa_sub["morphmarket_id"].astype(str),
+        qa_sub["image_id"].astype(str),
+        qa_sub["file"].astype(str),
+        qa_sub["qa_verdict"].astype(str),
+    ):
         fp = str(images_dir / fname)
-        imgs_by_lid.setdefault(mid, []).append((iid, fp))
+        imgs_by_lid.setdefault(mid, []).append((iid, fp, VIEW_TO_ID.get(verd, 0)))
 
     lbl_to_j = {m: j for j, m in enumerate(labels)}
     num_labels = len(labels)
 
     clutches: list[dict[str, Any]] = []
     needed_img_ids: set[str] = set()
+    n_dropped_contra = 0
 
     for cid, g in df.groupby("clutch_id"):
         members = []
@@ -90,7 +131,15 @@ def build_clutch_records(
             img_list = imgs_by_lid.get(r.morphmarket_id)
             if not img_list:
                 continue
-            vis = json.loads(r.own_traits_visual) if isinstance(r.own_traits_visual, str) and r.own_traits_visual.strip() else ["Normal"]
+            dorsal_imgs = [x for x in img_list if x[2] == 0]
+            if not dorsal_imgs:
+                continue  # Require at least one dorsal anchor photo per sibling
+            aux_imgs = [x for x in img_list if x[2] != 0]
+
+            vis, has_contra = normalize_visual_traits(r.own_traits_visual)
+            if drop_contradictions and has_contra:
+                n_dropped_contra += 1
+                continue
             target = np.zeros(num_labels, dtype=np.float32)
             for m in vis:
                 if m in lbl_to_j:
@@ -98,15 +147,17 @@ def build_clutch_records(
             # Keep `Normal` strictly 0 when any non-Normal visual gene is present
             if "Normal" in lbl_to_j and len(vis) > 0 and vis != ["Normal"]:
                 target[lbl_to_j["Normal"]] = 0.0
+            n_vis = 0 if vis == ["Normal"] else len([m for m in vis if m != "Normal"])
             members.append({
                 "morphmarket_id": r.morphmarket_id,
-                "images": img_list,  # list of (image_id, full_path)
+                "images": dorsal_imgs,  # primary dorsal photos: list of (image_id, full_path, view_id=0)
+                "aux_images": aux_imgs, # belly/head photos: list of (image_id, full_path, view_id in {1,2})
                 "target": target,
                 "vis_set": frozenset(vis),
-                "n_visual_genes": int(r.n_visual_genes),
+                "n_visual_genes": n_vis,
                 "rgi_confirmed": (r.rgi_status == "confirmed_self"),
             })
-            for iid, _ in img_list:
+            for iid, _, _ in img_list:
                 needed_img_ids.add(iid)
 
         if len(members) < min_siblings:
@@ -123,6 +174,8 @@ def build_clutch_records(
             for _ in range(usable_oversample - 1):
                 clutches.append(rec)
 
+    if n_dropped_contra > 0:
+        print(f"  [build_clutch_records/{split}] Dropped {n_dropped_contra} contradictory (<X>+Super <X> / Normal+morph) listings.", flush=True)
     return clutches, needed_img_ids
 
 
@@ -143,6 +196,9 @@ class ClutchTrainDataset(Dataset):
         mask_prob: float = 0.85,
         random_bg_prob: float = 0.70,
         singleton_drop_prob: float = 0.05,
+        max_views_per_sib: int = 1,
+        aux_view_drop_prob: float = 0.25,
+        distill_prob: float = 0.0,
     ):
         self.clutches = clutches
         self.masks_lookup = masks_lookup
@@ -156,6 +212,9 @@ class ClutchTrainDataset(Dataset):
         self.mask_prob = mask_prob
         self.random_bg_prob = random_bg_prob
         self.singleton_drop_prob = singleton_drop_prob
+        self.max_views_per_sib = max(1, int(max_views_per_sib))
+        self.aux_view_drop_prob = float(aux_view_drop_prob)
+        self.distill_prob = float(distill_prob)
 
         self.pre_tf = v2.Compose([
             v2.ToImage(),
@@ -180,10 +239,12 @@ class ClutchTrainDataset(Dataset):
     def __len__(self) -> int:
         return len(self.clutches)
 
-    def _load_and_augment(self, image_id: str, file_path: str) -> torch.Tensor:
+    def _load_and_augment(self, image_id: str, file_path: str) -> tuple[torch.Tensor, torch.Tensor | None]:
         with Image.open(file_path) as im:
-            x = self.pre_tf(im.convert("RGB"))  # (3, H, W) in [0, 1]
+            x_raw = self.pre_tf(im.convert("RGB"))  # (3, H, W) in [0, 1]
 
+        x = x_raw
+        was_masked = False
         # Soft BiRefNet background compositing BEFORE geometric augmentations so mask & image stay aligned
         if self.mask_prob > 0.0 and random.random() < self.mask_prob:
             m_u8 = self.masks_lookup.get(image_id)
@@ -201,11 +262,19 @@ class ClutchTrainDataset(Dataset):
                     ], dtype=torch.float32).view(3, 1, 1)
                 else:
                     bg = 0.5
-                x = m * x + (1.0 - m) * bg
+                x = m * x_raw + (1.0 - m) * bg
+                was_masked = True
+
+        # Optional paired raw view with identical random geometric/color augmentation for masked->raw self-distillation
+        if was_masked and self.distill_prob > 0.0 and random.random() < self.distill_prob:
+            pair = self.geo_color_tf(torch.stack([x, x_raw], dim=0))
+            x_out = (pair[0] - self.mean) / self.std
+            raw_out = (pair[1] - self.mean) / self.std
+            return x_out, raw_out
 
         x = self.geo_color_tf(x)
         x = (x - self.mean) / self.std
-        return x
+        return x, None
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
         c = self.clutches[idx]
@@ -218,16 +287,31 @@ class ClutchTrainDataset(Dataset):
         elif len(members) > self.max_sibs:
             members = members[: self.max_sibs]
 
-        imgs = []
+        imgs: list[torch.Tensor] = []
+        img_slot: list[int] = []
+        img_view: list[int] = []
+        distill_pairs: list[tuple[int, torch.Tensor]] = []
         targets = []
         vis_sets = []
         n_genes = []
-        for m in members:
-            iid, fp = random.choice(m["images"])
-            imgs.append(self._load_and_augment(iid, fp))
+        rgi_flags = []
+
+        for slot, m in enumerate(members):
+            chosen = [random.choice(m["images"])]  # always include 1 dorsal anchor
+            if self.max_views_per_sib > 1 and m.get("aux_images") and random.random() >= self.aux_view_drop_prob:
+                chosen.append(random.choice(m["aux_images"]))
+            for iid, fp, vid in chosen[: self.max_views_per_sib]:
+                x_aug, x_raw_aug = self._load_and_augment(iid, fp)
+                local_img_i = len(imgs)
+                imgs.append(x_aug)
+                img_slot.append(slot)
+                img_view.append(int(vid))
+                if x_raw_aug is not None:
+                    distill_pairs.append((local_img_i, x_raw_aug))
             targets.append(m["target"])
             vis_sets.append(m["vis_set"])
             n_genes.append(m["n_visual_genes"])
+            rgi_flags.append(bool(m.get("rgi_confirmed", False)))
 
         # Precompute exact +1 visual gene pair matrix (S, S, K) for extra ranking weight
         s = len(members)
@@ -247,35 +331,50 @@ class ClutchTrainDataset(Dataset):
                     delta1[i, j, self.lbl_to_j[added]] = True
 
         return {
-            "images": imgs,  # list of (3, H, W)
-            "targets": torch.from_numpy(np.stack(targets, axis=0)),  # (S, K)
-            "n_genes": torch.tensor(n_genes, dtype=torch.long),      # (S,)
-            "delta1": torch.from_numpy(delta1),                      # (S, S, K)
+            "images": imgs,                                           # list of (3, H, W)
+            "img_slot": img_slot,                                     # list of int in [0, S)
+            "img_view": img_view,                                     # list of int in {0, 1, 2}
+            "distill_pairs": distill_pairs,                           # list of (local_img_idx, raw_tensor)
+            "num_sibs": s,
+            "targets": torch.from_numpy(np.stack(targets, axis=0)),   # (S, K)
+            "n_genes": torch.tensor(n_genes, dtype=torch.long),       # (S,)
+            "rgi_mask": torch.tensor(rgi_flags, dtype=torch.bool),    # (S,)
+            "delta1": torch.from_numpy(delta1),                       # (S, S, K)
         }
 
 
 def collate_clutches(batch: list[dict[str, Any]]) -> dict[str, Any]:
-    """Pack variable-size clutches tightly for backbone forward + padded target tensors."""
+    """Pack variable-size clutches & views tightly for backbone forward + padded target tensors."""
     B = len(batch)
-    max_s = max(len(item["images"]) for item in batch)
+    max_s = max(int(item["num_sibs"]) for item in batch)
     K = batch[0]["targets"].shape[-1]
 
-    flat_imgs = []
-    clutch_idx = []
-    slot_idx = []
+    flat_imgs: list[torch.Tensor] = []
+    clutch_idx: list[int] = []
+    slot_idx: list[int] = []
+    view_ids: list[int] = []
+    distill_raw: list[torch.Tensor] = []
+    distill_flat_idx: list[int] = []
     targets = torch.zeros((B, max_s, K), dtype=torch.float32)
     n_genes = torch.zeros((B, max_s), dtype=torch.long)
+    rgi_mask = torch.zeros((B, max_s), dtype=torch.bool)
     clutch_mask = torch.zeros((B, max_s), dtype=torch.bool)
     delta1 = torch.zeros((B, max_s, max_s, K), dtype=torch.bool)
 
     for b, item in enumerate(batch):
-        s = len(item["images"])
-        for slot, im in enumerate(item["images"]):
+        s = int(item["num_sibs"])
+        offset = len(flat_imgs)
+        for im, slot, vid in zip(item["images"], item["img_slot"], item["img_view"]):
             flat_imgs.append(im)
             clutch_idx.append(b)
-            slot_idx.append(slot)
+            slot_idx.append(int(slot))
+            view_ids.append(int(vid))
+        for local_i, raw_im in item["distill_pairs"]:
+            distill_flat_idx.append(offset + int(local_i))
+            distill_raw.append(raw_im)
         targets[b, :s] = item["targets"]
         n_genes[b, :s] = item["n_genes"]
+        rgi_mask[b, :s] = item["rgi_mask"]
         clutch_mask[b, :s] = True
         delta1[b, :s, :s] = item["delta1"]
 
@@ -283,10 +382,14 @@ def collate_clutches(batch: list[dict[str, Any]]) -> dict[str, Any]:
         "flat_images": torch.stack(flat_imgs, dim=0),
         "clutch_index": torch.tensor(clutch_idx, dtype=torch.long),
         "slot_index": torch.tensor(slot_idx, dtype=torch.long),
+        "view_ids": torch.tensor(view_ids, dtype=torch.long),
+        "distill_raw_images": torch.stack(distill_raw, dim=0) if distill_raw else None,
+        "distill_flat_indices": torch.tensor(distill_flat_idx, dtype=torch.long) if distill_flat_idx else None,
         "batch_clutches": B,
         "max_sibs": max_s,
         "targets": targets,
         "n_genes": n_genes,
+        "rgi_mask": rgi_mask,
         "clutch_mask": clutch_mask,
         "delta1": delta1,
     }
@@ -321,7 +424,8 @@ class EvalImageDataset(Dataset):
         return len(self.records)
 
     def __getitem__(self, idx: int):
-        iid, mid, fp = self.records[idx]
+        rec = self.records[idx]
+        iid, mid, fp = rec[0], rec[1], rec[2]
         with Image.open(fp) as im:
             x = self.pre_tf(im.convert("RGB"))
         if self.masks_lookup is not None and not self.fallbacks_lookup.get(iid, False):

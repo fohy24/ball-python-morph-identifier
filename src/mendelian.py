@@ -26,50 +26,79 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_METADATA_PATH = str(_REPO_ROOT / "unsupervised_genetics" / "morph_genetics_metadata.json")
 DEFAULT_CALIBRATION_PATH = str(_REPO_ROOT / "src" / "v3_calibration.json")
 
-# The 8 recessive morphs among the 37 identifiable classes
+# Recessive morphs across Top-37 (8) and Top-60 (12) vocabularies
 RECESSIVE_MORPHS: tuple[str, ...] = (
     "Albino",
+    "Axanthic (TSK)",
     "Axanthic (VPI)",
     "Clown",
     "Desert Ghost",
+    "Genetic Stripe",
     "Hypo",
     "Lavender Albino",
     "Piebald",
+    "Puzzle",
+    "Sunset",
     "Ultramel",
 )
 
-# Multi-allelic complexes (excluding Pastel_Locus which is handled as explicit dosage)
-MULTI_ALLELIC_COMPLEXES: dict[str, tuple[str, ...]] = {
-    "BEL (Blue-Eyed Leucistic)": ("Lesser", "Butter", "Mojave"),
-    "Yellowbelly (EDNRB2)": ("Yellow Belly", "Gravel", "Asphalt"),
-    "8-Ball": ("Black Pastel", "Cinnamon"),
-    "BlEL (Black-Eyed Leucistic)": ("Fire", "Vanilla"),
-    "Spider": ("Spider", "Spotnose", "Black Head", "Chocolate", "Cypress"),
+# Canonical single-mutation aliases normalized to one model class
+MORPH_ALIASES: dict[str, str] = {
+    "Coral Glow": "Banana",
+    "Super Coral Glow": "Super Banana",
 }
 
-# Morphs that are visually indistinguishable / near-identical twins at the same locus
-# (used optionally when checking locus-level evidence or surfacing ambiguity notes)
+# Explicit 1-copy <-> 2-copy (Super) dosage loci when both appear as labels
+DOSAGE_SUPER_PAIRS: tuple[tuple[str, str], ...] = (
+    ("Pastel", "Super Pastel"),
+    ("Orange Dream", "Super Orange Dream"),
+    ("Enchi", "Super Enchi"),
+    ("Yellow Belly", "Super Yellow Belly"),
+)
+
+# Multi-allelic complexes (exact 2x2 diploid Punnett square per complex!)
+MULTI_ALLELIC_COMPLEXES: dict[str, tuple[str, ...]] = {
+    "BEL (Blue-Eyed Leucistic)": (
+        "Lesser", "Butter", "Mojave", "Special", "Phantom", "Bamboo", "Mystic", "Russo",
+    ),
+    "Yellowbelly (EDNRB2)": ("Yellow Belly", "Gravel", "Asphalt", "Specter"),
+    "8-Ball": ("Black Pastel", "Cinnamon", "Het Red Axanthic"),
+    "BlEL (Black-Eyed Leucistic)": ("Fire", "Vanilla"),
+    "Spider": (
+        "Spider", "Spotnose", "Black Head", "Chocolate", "Cypress",
+        "Champagne", "Hidden Gene Woma", "Wookie",
+    ),
+    "Acid": ("Acid", "Confusion"),
+    "Calico / Sugar": ("Calico", "Sugar"),
+}
+
+# Morphs that are visually near-identical twins at the same locus
+# (Butter/Lesser are genetically distinct per RGI, kept as separate classes)
 VISUAL_TWIN_GROUPS: tuple[tuple[str, ...], ...] = (
     ("Lesser", "Butter"),
     ("Black Pastel", "Cinnamon"),
     ("Fire", "Vanilla"),
-    ("Yellow Belly", "Gravel", "Asphalt"),
+    ("Yellow Belly", "Gravel", "Asphalt", "Specter"),
+    ("Calico", "Sugar"),
 )
 
-# Morphs with homozygous-lethal super forms
-HOMOZYGOUS_LETHAL: frozenset[str] = frozenset({"Spider"})
+# Morphs with homozygous-lethal super forms (Spider complex lethals)
+HOMOZYGOUS_LETHAL: frozenset[str] = frozenset({"Spider", "Champagne", "Hidden Gene Woma"})
 
 # Subtle morphs in 3->4 / 4->5 gene stacks (from empirical clutch benchmark)
 SUBTLE_STACK_MORPHS: frozenset[str] = frozenset({
     "Orange Dream", "Yellow Belly", "Red Stripe", "Fire", "Vanilla", "Asphalt", "Gravel",
+    "Specter", "Blade", "Special", "Russo", "Het Red Axanthic",
 })
 
-# Morphs that can be passed as homozygous ("Super") by a parent in addition to Super Pastel
+# Morphs that can be passed as homozygous ("Super") by a parent in addition to explicit Super classes
 INCOMPLETE_DOM_SUPER_ELIGIBLE: tuple[str, ...] = (
     "Yellow Belly", "Enchi", "Leopard", "Orange Dream", "Fire", "Mojave",
     "Spotnose", "Banana", "Black Pastel", "GHI", "Lesser", "Cinnamon",
     "Red Stripe", "Black Head", "Chocolate", "Cypress", "Vanilla", "Gravel",
     "Butter", "Asphalt", "Calico", "Stranger", "Hurricane", "Mahogany",
+    "Special", "Phantom", "Lace", "Blade", "Confusion", "Bamboo", "Wookie",
+    "Mystic", "Het Red Axanthic", "Specter", "Acid", "Bongo", "Russo", "Sugar",
 )
 
 
@@ -102,21 +131,29 @@ def compute_mendelian_offspring_priors(
       - warnings: list of biological validation notes (e.g. >2 alleles in one complex)
     """
     label_set = set(labels)
-    sv = {m for m in sire_visual if m in label_set and m != "Normal"}
-    dv = {m for m in dam_visual if m in label_set and m != "Normal"}
+    sv = {MORPH_ALIASES.get(m, m) for m in sire_visual if MORPH_ALIASES.get(m, m) in label_set and m != "Normal"}
+    dv = {MORPH_ALIASES.get(m, m) for m in dam_visual if MORPH_ALIASES.get(m, m) in label_set and m != "Normal"}
     sh = {m for m in sire_hets if m in RECESSIVE_MORPHS}
     dh = {m for m in dam_hets if m in RECESSIVE_MORPHS}
-    ss = {m for m in sire_supers if m in label_set and m not in HOMOZYGOUS_LETHAL}
-    ds = {m for m in dam_supers if m in label_set and m not in HOMOZYGOUS_LETHAL}
+    ss = {MORPH_ALIASES.get(m, m) for m in sire_supers if MORPH_ALIASES.get(m, m) in label_set and MORPH_ALIASES.get(m, m) not in HOMOZYGOUS_LETHAL}
+    ds = {MORPH_ALIASES.get(m, m) for m in dam_supers if MORPH_ALIASES.get(m, m) in label_set and MORPH_ALIASES.get(m, m) not in HOMOZYGOUS_LETHAL}
 
-    # If a parent has Super Pastel in visual, normalize into the Pastel locus
+    # Normalize explicit "Super <Morph>" selections into both visual and homozygous-super flags
     warnings: list[str] = []
-    if "Pastel" in sv and "Super Pastel" in sv:
-        warnings.append("Sire cannot be both Pastel and Super Pastel; treating as Super Pastel (2 copies).")
-        sv.discard("Pastel")
-    if "Pastel" in dv and "Super Pastel" in dv:
-        warnings.append("Dam cannot be both Pastel and Super Pastel; treating as Super Pastel (2 copies).")
-        dv.discard("Pastel")
+    active_dosage: dict[str, str] = {}
+    for base_m, super_m in DOSAGE_SUPER_PAIRS:
+        if base_m in label_set and super_m in label_set:
+            active_dosage[base_m] = super_m
+            if super_m in sv:
+                if base_m in sv:
+                    warnings.append(f"Sire cannot be both {base_m} and {super_m}; treating as {super_m} (2 copies).")
+                sv.discard(super_m)
+                ss.add(base_m)
+            if super_m in dv:
+                if base_m in dv:
+                    warnings.append(f"Dam cannot be both {base_m} and {super_m}; treating as {super_m} (2 copies).")
+                dv.discard(super_m)
+                ds.add(base_m)
 
     # Supers imply visual presence for incomplete-dominant traits
     sv |= ss
@@ -127,7 +164,7 @@ def compute_mendelian_offspring_priors(
     wt_prob_product = 1.0
     handled: set[str] = {"Normal"}
 
-    # 1. Recessive loci (8 morphs)
+    # 1. Recessive loci (8 in top-37, 12 in top-60)
     for m in RECESSIVE_MORPHS:
         if m not in label_set:
             continue
@@ -144,20 +181,8 @@ def compute_mendelian_offspring_priors(
         if p_het > 0.0 and p_nonvis > 1e-9:
             possible_hets[m] = round(float(p_het / p_nonvis), 4)
 
-    # 2. Explicit dosage locus: Pastel / Super Pastel
-    if "Pastel" in label_set and "Super Pastel" in label_set:
-        handled.update(("Pastel", "Super Pastel"))
-        s_p = 2 if ("Super Pastel" in sv or "Pastel" in ss) else (1 if "Pastel" in sv else 0)
-        d_p = 2 if ("Super Pastel" in dv or "Pastel" in ds) else (1 if "Pastel" in dv else 0)
-        p_s, p_d = s_p / 2.0, d_p / 2.0
-        p_super = p_s * p_d
-        p_het_pastel = p_s * (1.0 - p_d) + (1.0 - p_s) * p_d
-        p_wt_pastel = (1.0 - p_s) * (1.0 - p_d)
-        priors["Pastel"] = float(p_het_pastel)
-        priors["Super Pastel"] = float(p_super)
-        wt_prob_product *= p_wt_pastel
-
-    # 3. Multi-allelic complexes (exact 2x2 diploid Punnett square per complex!)
+    # 2. Multi-allelic complexes (exact 2x2 diploid Punnett square per complex,
+    #    including explicit dosage Super classes like Yellow Belly / Super Yellow Belly!)
     def _parent_complex_alleles(parent_name: str, cname: str, members: tuple[str, ...], vis: set[str], sup: set[str]) -> tuple[str, str]:
         present = [m for m in members if m in vis]
         sup_present = [m for m in members if m in sup]
@@ -181,19 +206,42 @@ def compute_mendelian_offspring_priors(
         if not active_members:
             continue
         handled.update(active_members)
+        for m in active_members:
+            if m in active_dosage:
+                handled.add(active_dosage[m])
         s1, s2 = _parent_complex_alleles("Sire", cname, active_members, sv, ss)
         d1, d2 = _parent_complex_alleles("Dam", cname, active_members, dv, ds)
 
         outcomes: list[tuple[str, str]] = [(s1, d1), (s1, d2), (s2, d1), (s2, d2)]
-        # Drop homozygous lethal outcomes (Spider + Spider) and renormalize viable offspring
-        viable = [o for o in outcomes if not (o[0] == o[1] and o[0] in HOMOZYGOUS_LETHAL)]
+        # Drop homozygous lethal & Spider/Champagne/HGW compound lethal outcomes
+        viable = [
+            o for o in outcomes
+            if not (o[0] in HOMOZYGOUS_LETHAL and o[1] in HOMOZYGOUS_LETHAL)
+        ]
         if len(viable) < len(outcomes):
-            warnings.append(f"Spider x Spider is homozygous lethal; viable offspring odds renormalized over {len(viable)}/4 outcomes.")
+            warnings.append(f"Lethal {cname} combination detected; viable offspring odds renormalized over {len(viable)}/4 outcomes.")
         denom = max(len(viable), 1)
         for m in active_members:
-            priors[m] = float(sum(1 for u, v in viable if (u == m or v == m)) / denom)
+            if m in active_dosage:
+                sup_m = active_dosage[m]
+                priors[sup_m] = float(sum(1 for u, v in viable if (u == m and v == m)) / denom)
+                priors[m] = float(sum(1 for u, v in viable if ((u == m) ^ (v == m))) / denom)
+            else:
+                priors[m] = float(sum(1 for u, v in viable if (u == m or v == m)) / denom)
         p_wt_c = sum(1 for u, v in viable if (u == "WT" and v == "WT")) / denom
         wt_prob_product *= p_wt_c
+
+    # 3. Remaining explicit standalone dosage loci (Pastel, Orange Dream, Enchi)
+    for base_m, super_m in active_dosage.items():
+        if base_m in handled:
+            continue
+        handled.update((base_m, super_m))
+        s_p = 2 if base_m in ss else (1 if base_m in sv else 0)
+        d_p = 2 if base_m in ds else (1 if base_m in dv else 0)
+        p_s, p_d = s_p / 2.0, d_p / 2.0
+        priors[super_m] = float(p_s * p_d)
+        priors[base_m] = float(p_s * (1.0 - p_d) + (1.0 - p_s) * p_d)
+        wt_prob_product *= (1.0 - p_s) * (1.0 - p_d)
 
     # 4. Remaining independent dominant / incomplete-dominant loci (incl. Banana, Enchi, OD, etc.)
     for m in labels:

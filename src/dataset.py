@@ -2,18 +2,66 @@
 from __future__ import annotations
 
 import os
+import random
+from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 import pandas as pd
 import torch
+import torch.nn.functional as F
 from PIL import Image, ImageFile
 from sklearn.model_selection import GroupShuffleSplit
 from torch.utils.data import Dataset
+from torchvision.transforms import InterpolationMode, v2
+
+from src.transforms import PadToSquare
 
 ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 META_COLUMNS = frozenset({"index", "genes", "sex", "origin", "price", "birth", "url", "split"})
+
+
+def load_masks_aligned(
+    masks_dir: str | Path,
+    img_ids: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Load 128x128 uint8 BiRefNet masks aligned 1:1 to `img_ids` (zero dict overhead in forked workers).
+
+    Returns:
+      - masks_arr: (N, 128, 128) uint8
+      - has_valid_mask: (N,) bool (True when mask exists and was NOT a fallback)
+    """
+    n = len(img_ids)
+    masks_arr = np.zeros((n, 128, 128), dtype=np.uint8)
+    has_valid = np.zeros(n, dtype=bool)
+    id_to_rows: dict[str, list[int]] = {}
+    for i, iid in enumerate(img_ids):
+        id_to_rows.setdefault(str(iid), []).append(i)
+
+    mdir = Path(masks_dir)
+    if not mdir.exists():
+        return masks_arr, has_valid
+
+    matched = 0
+    for fp in sorted(mdir.glob("*.npz")):
+        d = np.load(fp, allow_pickle=False)
+        id_key = "image_ids" if "image_ids" in d.files else ("img_ids" if "img_ids" in d.files else d.files[0])
+        fb_key = "fallback" if "fallback" in d.files else ("mask_fallback" if "mask_fallback" in d.files else None)
+        ids_c = d[id_key]
+        m_c = d["masks"]
+        fb_c = d[fb_key] if fb_key is not None else np.zeros(len(ids_c), dtype=bool)
+        for j, iid in enumerate(ids_c):
+            rows = id_to_rows.get(str(iid))
+            if rows is not None and not bool(fb_c[j]):
+                mj = m_c[j]
+                for r in rows:
+                    if not has_valid[r]:
+                        masks_arr[r] = mj
+                        has_valid[r] = True
+                        matched += 1
+    print(f"Loaded {matched:,}/{n:,} valid BiRefNet 128x128 masks from {mdir} ({masks_arr.nbytes / 1e9:.2f} GB RAM)", flush=True)
+    return masks_arr, has_valid
 
 
 def get_gene_columns(df: pd.DataFrame) -> list[str]:
@@ -33,7 +81,7 @@ def _detect_img_ext(img_dir: str, sample_id: str) -> str:
 
 
 class PythonGeneDataset(Dataset):
-    """Fast NumPy-backed multi-label image dataset (no per-item pandas .iloc overhead)."""
+    """Fast NumPy-backed multi-label image dataset with optional BiRefNet background randomization."""
 
     def __init__(
         self,
@@ -43,6 +91,14 @@ class PythonGeneDataset(Dataset):
         indices: np.ndarray | Sequence[int] | None = None,
         transform=None,
         img_ext: str = "auto",
+        masks_arr: np.ndarray | None = None,
+        has_valid_mask: np.ndarray | None = None,
+        mask_prob: float = 0.0,
+        random_bg_prob: float = 0.70,
+        image_size: int = 384,
+        norm_mean: Sequence[float] | None = None,
+        norm_std: Sequence[float] | None = None,
+        blur_prob: float = 0.15,
     ):
         sub_df = labels_df.iloc[indices] if indices is not None else labels_df
         gene_cols = list(gene_cols) if gene_cols is not None else get_gene_columns(sub_df)
@@ -52,10 +108,44 @@ class PythonGeneDataset(Dataset):
         self.img_dir = img_dir
         self.transform = transform
         self.gene_cols = gene_cols
+        self.masks_arr = masks_arr
+        self.has_valid_mask = has_valid_mask
+        self.mask_prob = float(mask_prob)
+        self.random_bg_prob = float(random_bg_prob)
+        self.image_size = int(image_size)
         if img_ext == "auto" and len(self.img_ids) > 0:
             self.img_ext = _detect_img_ext(img_dir, self.img_ids[0])
         else:
             self.img_ext = img_ext if img_ext.startswith(".") else f".{img_ext}"
+
+        # Mask-aware split pipeline: letterbox -> resize -> soft-mask composite -> geo/color aug -> normalize
+        self._use_mask_pipeline = (self.masks_arr is not None and self.has_valid_mask is not None and self.mask_prob > 0.0)
+        if self._use_mask_pipeline:
+            assert norm_mean is not None and norm_std is not None
+            self.mean = torch.tensor(list(norm_mean), dtype=torch.float32).view(3, 1, 1)
+            self.std = torch.tensor(list(norm_std), dtype=torch.float32).view(3, 1, 1)
+            self.pre_tf = v2.Compose([
+                v2.ToImage(),
+                PadToSquare(fill=128),
+                v2.Resize((self.image_size, self.image_size), interpolation=InterpolationMode.BICUBIC, antialias=True),
+                v2.ToDtype(torch.float32, scale=True),
+            ])
+            post_ops: list = [
+                v2.RandomHorizontalFlip(p=0.5),
+                v2.RandomVerticalFlip(p=0.5),
+                v2.RandomAffine(
+                    degrees=20,
+                    translate=(0.06, 0.06),
+                    scale=(0.90, 1.10),
+                    interpolation=InterpolationMode.BILINEAR,
+                    fill=0.5,
+                ),
+                v2.ColorJitter(brightness=0.14, contrast=0.14, saturation=0.06, hue=0.0),
+            ]
+            if blur_prob > 0.0:
+                post_ops.append(v2.RandomApply([v2.GaussianBlur(kernel_size=3, sigma=(0.1, 1.0))], p=blur_prob))
+            post_ops.append(v2.RandomErasing(p=0.15, scale=(0.02, 0.12), ratio=(0.3, 3.3), value=0.5))
+            self.post_tf = v2.Compose(post_ops)
 
     def __len__(self) -> int:
         return len(self.img_ids)
@@ -64,10 +154,84 @@ class PythonGeneDataset(Dataset):
         img_path = os.path.join(self.img_dir, f"{self.img_ids[idx]}{self.img_ext}")
         with Image.open(img_path) as im:
             image = im.convert("RGB")
-        if self.transform is not None:
+        if self._use_mask_pipeline:
+            x = self.pre_tf(image)  # (3, H, W) in [0, 1]
+            if self.has_valid_mask[idx] and random.random() < self.mask_prob:
+                m = torch.from_numpy(self.masks_arr[idx].astype(np.float32) * (1.0 / 255.0)).unsqueeze(0).unsqueeze(0)
+                m = F.interpolate(m, size=(self.image_size, self.image_size), mode="bilinear", align_corners=False)[0]
+                if random.random() < self.random_bg_prob:
+                    bv = random.uniform(0.08, 0.94)
+                    bg = torch.tensor([
+                        min(1.0, max(0.0, bv + random.uniform(-0.03, 0.03))),
+                        min(1.0, max(0.0, bv + random.uniform(-0.03, 0.03))),
+                        min(1.0, max(0.0, bv + random.uniform(-0.03, 0.03))),
+                    ], dtype=torch.float32).view(3, 1, 1)
+                else:
+                    bg = 0.5
+                x = m * x + (1.0 - m) * bg
+            x = self.post_tf(x)
+            image = (x - self.mean) / self.std
+        elif self.transform is not None:
             image = self.transform(image)
         labels = torch.from_numpy(self.labels[idx].copy())
         return image, labels
+
+
+class CachedValDataset(Dataset):
+    """RAM-cached uint8 letterboxed validation dataset (eliminates repeated JPEG decode every epoch).
+
+    For 39k images @ 384px uint8, uses ~17.2 GB RAM (fits cleanly on Colab A100 80 GB High-RAM).
+    Returns uint8 `(3, H, W)` tensors to be normalized on-GPU inside `evaluate` / `evaluate_dual`.
+    """
+
+    def __init__(self, images_u8: torch.Tensor, labels: np.ndarray):
+        self.images_u8 = images_u8  # (N, 3, H, W) uint8
+        self.labels = np.ascontiguousarray(labels, dtype=np.float32)
+
+    @classmethod
+    def build(
+        cls,
+        labels_df: pd.DataFrame,
+        img_dir: str,
+        gene_cols: Sequence[str],
+        indices: np.ndarray,
+        image_size: int,
+        crop_mode: str = "letterbox",
+        num_workers: int = 8,
+    ) -> "CachedValDataset":
+        import time as _time
+        from torch.utils.data import DataLoader as _DL
+
+        ops: list = [v2.ToImage()]
+        if crop_mode == "letterbox":
+            ops.append(PadToSquare(fill=128))
+            ops.append(v2.Resize((image_size, image_size), interpolation=InterpolationMode.BICUBIC, antialias=True))
+        elif crop_mode == "squash":
+            ops.append(v2.Resize((image_size, image_size), interpolation=InterpolationMode.BICUBIC, antialias=True))
+        else:
+            ops.append(v2.Resize(int(image_size * 1.14), antialias=True))
+            ops.append(v2.CenterCrop(image_size))
+        tf_u8 = v2.Compose(ops)
+
+        tmp_ds = PythonGeneDataset(labels_df, img_dir, gene_cols=gene_cols, indices=indices, transform=tf_u8)
+        n = len(tmp_ds)
+        t0 = _time.perf_counter()
+        print(f"Pre-caching {n:,} val images @ {image_size}px uint8 into RAM (~{n*3*image_size*image_size/1e9:.1f} GB) ...", flush=True)
+        buf = torch.empty((n, 3, image_size, image_size), dtype=torch.uint8)
+        dl = _DL(tmp_ds, batch_size=128, shuffle=False, num_workers=num_workers, pin_memory=False)
+        pos = 0
+        for imgs_b, _ in dl:
+            b = imgs_b.size(0)
+            buf[pos : pos + b] = imgs_b
+            pos += b
+        print(f"Cached {n:,} val images in RAM in {_time.perf_counter()-t0:.1f}s.", flush=True)
+        return cls(buf, tmp_ds.labels)
+
+    def __len__(self) -> int:
+        return self.images_u8.size(0)
+
+    def __getitem__(self, idx: int):
+        return self.images_u8[idx], torch.from_numpy(self.labels[idx])
 
 
 def _stratified_group_split_indices(

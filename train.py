@@ -33,6 +33,7 @@ Example (Local smoke test):
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -53,13 +54,16 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from src.dataset import (
+    CachedValDataset,
     PythonGeneDataset,
     extract_listing_ids,
     get_gene_columns,
     get_splits,
+    load_masks_aligned,
 )
 from src.evaluation import (
     evaluate,
+    evaluate_dual,
     evaluate_listing_level,
     optimize_thresholds_pr,
 )
@@ -363,12 +367,30 @@ def _build_loaders(
     batch_size: int,
     num_workers: int,
     prefetch_factor: int,
+    eval_batch_size: int | None = None,
+    cache_val_ram: bool = False,
+    masks_arr: np.ndarray | None = None,
+    has_valid_mask: np.ndarray | None = None,
+    mask_prob: float = 0.0,
+    random_bg_prob: float = 0.70,
 ):
     train_tf = get_train_transform(image_size, norm_mean, norm_std, crop_mode=crop_mode, blur_prob=blur_prob)
     eval_tf = get_eval_transform(image_size, norm_mean, norm_std, crop_mode=crop_mode)
+    eval_bs = eval_batch_size or batch_size
 
-    train_ds = PythonGeneDataset(df, img_dir, gene_cols=gene_cols, indices=train_idx, transform=train_tf)
-    val_ds = PythonGeneDataset(df, img_dir, gene_cols=gene_cols, indices=val_idx, transform=eval_tf)
+    train_ds = PythonGeneDataset(
+        df, img_dir, gene_cols=gene_cols, indices=train_idx, transform=train_tf,
+        masks_arr=masks_arr, has_valid_mask=has_valid_mask,
+        mask_prob=mask_prob, random_bg_prob=random_bg_prob,
+        image_size=image_size, norm_mean=norm_mean, norm_std=norm_std, blur_prob=blur_prob,
+    )
+    if cache_val_ram:
+        val_ds = CachedValDataset.build(
+            df, img_dir, gene_cols=gene_cols, indices=val_idx,
+            image_size=image_size, crop_mode=crop_mode, num_workers=num_workers,
+        )
+    else:
+        val_ds = PythonGeneDataset(df, img_dir, gene_cols=gene_cols, indices=val_idx, transform=eval_tf)
 
     loader_kwargs = {
         "num_workers": num_workers,
@@ -385,12 +407,11 @@ def _build_loaders(
         drop_last=(len(train_ds) >= batch_size),
         **loader_kwargs,
     )
-    val_loader = DataLoader(
-        val_ds,
-        batch_size=batch_size,
-        shuffle=False,
-        **loader_kwargs,
-    )
+    if cache_val_ram:
+        # Cached tensors live in RAM; num_workers=0 + pin_memory=True avoids cross-process IPC duplication
+        val_loader = DataLoader(val_ds, batch_size=eval_bs, shuffle=False, num_workers=0, pin_memory=True)
+    else:
+        val_loader = DataLoader(val_ds, batch_size=eval_bs, shuffle=False, **loader_kwargs)
     return train_loader, val_loader, eval_tf
 
 
@@ -417,7 +438,7 @@ def _train_one_epoch(
     use_amp = device.type == "cuda"
     mem_fmt = torch.channels_last if channels_last else torch.contiguous_format
 
-    total_loss = 0.0
+    loss_gpu_acc = torch.zeros((), dtype=torch.float64, device=device)
     n_seen = 0
     optimizer.zero_grad(set_to_none=True)
 
@@ -439,6 +460,8 @@ def _train_one_epoch(
             if mixup_prob > 0.0:
                 inputs, labels = apply_mixup_or_cutmix(inputs, labels, rng, p=mixup_prob)
 
+            if hasattr(torch.compiler, "cudagraph_mark_step_begin"):
+                torch.compiler.cudagraph_mark_step_begin()
             with autocast(device.type, dtype=autocast_dtype, enabled=use_amp):
                 logits = model(inputs)
                 loss = criterion(logits, labels) / grad_accum
@@ -455,8 +478,8 @@ def _train_one_epoch(
                     ema.update(underlying)
 
             bs = inputs.size(0)
-            batch_loss = float(loss.item()) * grad_accum
-            total_loss += batch_loss * bs
+            # Accumulate loss on GPU to avoid per-step CPU-GPU sync stalls (v3 Note B)
+            loss_gpu_acc += loss.detach().double() * (grad_accum * bs)
             n_seen += bs
 
             if step == steady_step:
@@ -465,14 +488,16 @@ def _train_one_epoch(
             elif t_steady is not None:
                 n_steady_imgs += bs
 
-            if step % 20 == 0 or step == num_batches:
-                pbar.set_postfix(loss=f"{total_loss / max(n_seen, 1):.4f}")
-
             want_early_eta = (not eta_announced) and step >= min(num_batches, steady_step + 20)
             want_status = want_early_eta or (step % status_every == 0) or (step == num_batches)
+            want_pbar = use_tty and (step % 20 == 0 or step == num_batches)
+            avg_loss = float(loss_gpu_acc.item()) / max(n_seen, 1) if (want_status or want_pbar) else 0.0
+
+            if want_pbar:
+                pbar.set_postfix(loss=f"{avg_loss:.4f}")
+
             if status_cb is not None and want_status:
                 now = time.time()
-                avg_loss = total_loss / max(n_seen, 1)
                 img_per_sec: float | None = None
                 cur_rem: float | None = None
                 cur_full: float | None = None
@@ -511,7 +536,7 @@ def _train_one_epoch(
                         flush=True,
                     )
 
-    return total_loss / max(n_seen, 1)
+    return float(loss_gpu_acc.item()) / max(n_seen, 1)
 
 
 def _save_best_checkpoint(
@@ -545,27 +570,100 @@ def _save_resume_checkpoint(
     patience_counter: int,
     history: list[dict],
     meta: dict,
+    executor: ThreadPoolExecutor | None = None,
+    pending_future: list[Future | None] | None = None,
 ) -> None:
+    if pending_future and pending_future[0] is not None:
+        pending_future[0].result()
+        pending_future[0] = None
+
+    def _to_cpu(obj):
+        if isinstance(obj, torch.Tensor):
+            return obj.detach().cpu().clone()
+        if isinstance(obj, dict):
+            return {k: _to_cpu(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [_to_cpu(v) for v in obj]
+        return obj
+
     payload = {
         "format_version": 2,
         "stage": stage,
         "stage_epoch": stage_epoch,
         "global_epoch": global_epoch,
-        "live_state_dict": strip_compile_prefix(underlying.state_dict()),
-        "ema_state_dict": strip_compile_prefix(ema.module.state_dict()) if ema is not None else None,
+        "live_state_dict": {k: v.detach().cpu().clone() for k, v in strip_compile_prefix(underlying.state_dict()).items()},
+        "ema_state_dict": {k: v.detach().cpu().clone() for k, v in strip_compile_prefix(ema.module.state_dict()).items()} if ema is not None else None,
         "ema_updates": getattr(ema, "updates", 0) if ema is not None else 0,
-        "optimizer_state_dict": optimizer.state_dict(),
+        "optimizer_state_dict": _to_cpu(optimizer.state_dict()) if executor is not None else optimizer.state_dict(),
         "scheduler_state_dict": scheduler.state_dict() if scheduler is not None else None,
         "best_mAP": best_mAP,
         "best_source": best_source,
         "best_epoch": best_epoch,
         "patience_counter": patience_counter,
-        "history": history,
-        "meta": meta,
+        "history": list(history),
+        "meta": dict(meta),
     }
-    tmp = path + ".tmp"
-    torch.save(payload, tmp)
-    os.replace(tmp, path)
+
+    def _write_now():
+        tmp = path + ".tmp"
+        torch.save(payload, tmp)
+        os.replace(tmp, path)
+
+    if executor is not None and pending_future is not None:
+        pending_future[0] = executor.submit(_write_now)
+    else:
+        _write_now()
+
+
+def _warm_start_from_checkpoint(
+    model: MorphClassifier,
+    ckpt_path: str,
+    target_labels: list[str],
+    new_class_bias: float = -3.0,
+) -> None:
+    """Warm-start backbone and all matching linear-head morph rows from a prior v3/v4 checkpoint."""
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    src_sd = strip_compile_prefix(ckpt.get("model_state_dict") or ckpt.get("ema_state_dict") or ckpt)
+    src_labels = list(ckpt.get("labels", []))
+    src_l_to_i = {m: i for i, m in enumerate(src_labels)}
+
+    # Support both v3 (`backbone.*`, `head.*`) and v4 (`base_model.backbone.*`, `base_model.head.*`)
+    cleaned_src = {}
+    for k, v in src_sd.items():
+        if k.startswith("base_model."):
+            cleaned_src[k[len("base_model."):]] = v.float()
+        elif not k.startswith("clutch_head."):
+            cleaned_src[k] = v.float()
+
+    dst_sd = model.state_dict()
+    loaded_bb = 0
+    for k, v in cleaned_src.items():
+        if k.startswith("backbone.") and k in dst_sd and dst_sd[k].shape == v.shape:
+            dst_sd[k].copy_(v)
+            loaded_bb += 1
+        elif k.startswith("head.0.") and k in dst_sd and dst_sd[k].shape == v.shape:
+            dst_sd[k].copy_(v)
+
+    # Transfer matching linear head rows (head.2.weight / head.2.bias)
+    matched_rows = 0
+    if "head.2.weight" in cleaned_src and "head.2.weight" in dst_sd and src_labels:
+        sw, sb = cleaned_src["head.2.weight"], cleaned_src["head.2.bias"]
+        dw, db = dst_sd["head.2.weight"], dst_sd["head.2.bias"]
+        if sw.shape[1] == dw.shape[1]:
+            db.fill_(new_class_bias)
+            for di, m in enumerate(target_labels):
+                si = src_l_to_i.get(m)
+                if si is not None:
+                    dw[di].copy_(sw[si])
+                    db[di].copy_(sb[si])
+                    matched_rows += 1
+    model.load_state_dict(dst_sd)
+    print(
+        f"Warm-started from {ckpt_path}: loaded {loaded_bb} backbone tensors + "
+        f"{matched_rows}/{len(target_labels)} matching linear-head morph rows "
+        f"({len(target_labels)-matched_rows} new morph rows initialized with bias={new_class_bias}).",
+        flush=True,
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -590,6 +688,14 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--drop-path", type=float, default=0.2)
     p.add_argument("--head-dropout", type=float, default=0.2)
     p.add_argument("--no-pretrained", action="store_true")
+    p.add_argument("--init-from", default=None,
+                   help="Optional prior v3/v4 checkpoint to warm-start backbone + matching linear-head morph rows")
+    p.add_argument("--masks-dir", default=None,
+                   help="Optional directory of 128x128 BiRefNet mask_chunk_*.npz files for background randomization")
+    p.add_argument("--mask-prob", type=float, default=0.0,
+                   help="Probability of BiRefNet background randomization per training image (e.g. 0.50)")
+    p.add_argument("--random-bg-prob", type=float, default=0.70,
+                   help="Within masked training images, probability of random neutral studio bg vs mid-gray")
 
     # Resolution & transforms
     p.add_argument("--image-size", type=int, default=384)
@@ -623,10 +729,14 @@ def parse_args() -> argparse.Namespace:
 
     # Eval / runtime
     p.add_argument("--tta", choices=["none", "hflip", "hvflip"], default="hvflip")
+    p.add_argument("--eval-batch-size", type=int, default=128)
+    p.add_argument("--cache-val-ram", action="store_true",
+                   help="Pre-cache decoded uint8 val images in RAM (~17 GB @ 39k x 384px) for ~3x faster val (v3 Note A)")
     p.add_argument("--num-workers", type=int, default=8)
     p.add_argument("--prefetch-factor", type=int, default=4)
     p.add_argument("--grad-ckpt", action="store_true")
     p.add_argument("--compile", action="store_true")
+    p.add_argument("--compile-mode", choices=["default", "reduce-overhead"], default="default")
     p.add_argument("--no-bf16", action="store_true")
     p.add_argument("--no-channels-last", action="store_true")
     p.add_argument("--save-fp32-best", action="store_true",
@@ -674,7 +784,7 @@ def main() -> None:
     )
 
     # --- Data & splits ---
-    df = pd.read_csv(args.csv)
+    df = pd.read_csv(args.csv, low_memory=False)
     gene_cols = get_gene_columns(df)
     num_labels = len(gene_cols)
 
@@ -716,15 +826,19 @@ def main() -> None:
     print(f"Splits -> Train: {len(train_idx):,} | Val: {len(val_idx):,} | Test: {len(test_idx):,}", flush=True)
 
     # --- Build model & resolve backbone-native normalization ---
+    will_resume = bool(args.resume and os.path.exists(last_path))
     underlying = MorphClassifier(
         model_name=args.model_name,
         num_labels=num_labels,
         head_type=args.head,
-        pretrained=not args.no_pretrained,
+        pretrained=(not args.no_pretrained) and (not args.init_from) and (not will_resume),
         drop_path_rate=args.drop_path,
         head_dropout=args.head_dropout,
         d_model=args.d_model,
-    ).to(device)
+    )
+    if args.init_from and not will_resume:
+        _warm_start_from_checkpoint(underlying, args.init_from, gene_cols)
+    underlying = underlying.to(device)
 
     data_cfg = underlying.data_config()
     norm_mean = tuple(float(x) for x in data_cfg["mean"])
@@ -752,7 +866,7 @@ def main() -> None:
 
     # --- Resume state if requested ---
     resume_state = None
-    if args.resume and os.path.exists(last_path):
+    if will_resume:
         print(f"Resuming from {last_path}...", flush=True)
         resume_state = torch.load(last_path, map_location=device, weights_only=False)
         underlying.load_state_dict(resume_state["live_state_dict"])
@@ -782,11 +896,17 @@ def main() -> None:
             "progressive_size": args.progressive_size if do_prog else None,
             "progressive_epochs": args.progressive_epochs if do_prog else 0,
             "batch_size": args.batch_size,
+            "eval_batch_size": args.eval_batch_size,
             "grad_accum": args.grad_accum,
             "subset": args.subset,
             "tta": args.tta,
             "compile": args.compile,
+            "compile_mode": args.compile_mode,
             "grad_ckpt": args.grad_ckpt,
+            "cache_val_ram": args.cache_val_ram,
+            "init_from": args.init_from,
+            "masks_dir": args.masks_dir,
+            "mask_prob": args.mask_prob,
             "train_images": int(len(train_idx)),
             "val_images": int(len(val_idx)),
             "test_images": int(len(test_idx)),
@@ -829,20 +949,54 @@ def main() -> None:
             "bn_updated": bn_updated,
         }
 
+    live_eval_compiled: torch.nn.Module | None = None
+
     def get_active_train_model() -> torch.nn.Module:
         nonlocal compiled_model
         if args.compile and device.type == "cuda":
             if compiled_model is None:
-                compiled_model = torch.compile(underlying, mode="default")
+                compiled_model = torch.compile(underlying, mode=args.compile_mode)
             return compiled_model
         return underlying
 
+    def get_eval_model(mod: torch.nn.Module, is_live: bool = False) -> torch.nn.Module:
+        nonlocal live_eval_compiled
+        if not (args.compile and device.type == "cuda"):
+            return mod
+        if is_live and args.compile_mode == "default" and compiled_model is not None:
+            return compiled_model
+        # Use mode="default" for eval (avoids CUDAGraph recapture on variable tail batch & in-place EMA updates)
+        if is_live:
+            if live_eval_compiled is None:
+                live_eval_compiled = torch.compile(underlying, mode="default")
+            return live_eval_compiled
+        return torch.compile(mod, mode="default")
+
+    use_fused_adam = device.type == "cuda"
+    save_executor = ThreadPoolExecutor(max_workers=1)
+    pending_save: list[Future | None] = [None]
+
+    def _flush_pending_save() -> None:
+        if pending_save[0] is not None:
+            pending_save[0].result()
+            pending_save[0] = None
+
     try:
+        # Optional aligned 128x128 BiRefNet masks for background randomization (contiguous uint8 -> zero fork CoW)
+        masks_arr, has_valid_mask = None, None
+        if args.masks_dir and args.mask_prob > 0.0:
+            train_img_ids = df.iloc[train_idx]["index"].astype(str).to_numpy()
+            masks_arr, has_valid_mask = load_masks_aligned(args.masks_dir, train_img_ids)
+
         # --- Build stage 1 & 2 loaders ---
+        active_loader_size = args.image_size
         train_loader, val_loader, eval_tf = _build_loaders(
             df, gene_cols, train_idx, val_idx, args.img_dir,
             args.image_size, norm_mean, norm_std, args.crop_mode, args.blur_prob,
             args.batch_size, args.num_workers, args.prefetch_factor,
+            eval_batch_size=args.eval_batch_size, cache_val_ram=args.cache_val_ram,
+            masks_arr=masks_arr, has_valid_mask=has_valid_mask,
+            mask_prob=args.mask_prob, random_bg_prob=args.random_bg_prob,
         )
 
         # =====================================================
@@ -857,7 +1011,7 @@ def main() -> None:
             head_params = build_param_groups(
                 underlying, backbone_lr=0.0, head_lr=args.head_lr, weight_decay=args.weight_decay
             )
-            head_opt = torch.optim.AdamW(head_params)
+            head_opt = torch.optim.AdamW(head_params, fused=use_fused_adam)
             if resume_state and resume_state["stage"] == "head":
                 head_opt.load_state_dict(resume_state["optimizer_state_dict"])
 
@@ -881,7 +1035,10 @@ def main() -> None:
                     desc=f"Stage 1 (head) {ep}/{args.head_epochs}",
                     status_cb=_s1_cb, val_overhead_ratio=0.25,
                 )
-                val_res = evaluate(model, val_loader, device, criterion, autocast_dtype, "none", channels_last)
+                val_res = evaluate(
+                    model, val_loader, device, criterion, autocast_dtype, "none", channels_last,
+                    norm_mean=norm_mean, norm_std=norm_std,
+                )
                 elapsed = time.time() - t0
 
                 row = {
@@ -929,6 +1086,7 @@ def main() -> None:
                     last_path, "head", ep, global_epoch, underlying, None, head_opt, None,
                     best_mAP, best_source, best_epoch, 0, history,
                     current_meta(args.image_size, global_epoch, "head", val_res["mAP"], float("nan"), best_source, True),
+                    executor=save_executor, pending_future=pending_save,
                 )
 
         # =====================================================
@@ -963,7 +1121,9 @@ def main() -> None:
                 weight_decay=args.weight_decay,
                 layer_decay=args.layer_decay,
             )
-            opt = torch.optim.AdamW(param_groups)
+            opt = torch.optim.AdamW(param_groups, fused=use_fused_adam)
+            live_eval_model = get_eval_model(underlying, is_live=True)
+            ema_eval_model = get_eval_model(ema.module, is_live=False)
             warmup_ep = min(2, max(1, args.finetune_epochs // 5))
             if args.finetune_epochs > warmup_ep:
                 s_warm = LinearLR(opt, start_factor=0.1, total_iters=warmup_ep)
@@ -1001,10 +1161,12 @@ def main() -> None:
                     device, autocast_dtype, channels_last, args.grad_accum,
                     args.max_grad_norm, ema=ema, mixup_prob=args.mixup_prob, rng=rng,
                     desc=f"Stage 2 (ft {args.image_size}px) {ep}/{args.finetune_epochs}",
-                    status_cb=_s2_cb, val_overhead_ratio=0.35,
+                    status_cb=_s2_cb, val_overhead_ratio=(0.15 if args.cache_val_ram else 0.35),
                 )
-                val_live = evaluate(model, val_loader, device, criterion, autocast_dtype, "none", channels_last)
-                val_ema = evaluate(ema.module, val_loader, device, criterion, autocast_dtype, "none", channels_last)
+                val_live, val_ema = evaluate_dual(
+                    live_eval_model, ema_eval_model, val_loader, device, criterion,
+                    autocast_dtype, "none", channels_last, norm_mean=norm_mean, norm_std=norm_std,
+                )
                 sched.step()
                 elapsed = time.time() - t0
 
@@ -1064,6 +1226,7 @@ def main() -> None:
                     last_path, "finetune", ep, global_epoch, underlying, ema, opt, sched,
                     best_mAP, best_source, best_epoch, patience_counter, history,
                     current_meta(args.image_size, global_epoch, "finetune", val_live["mAP"], val_ema["mAP"], best_source, True),
+                    executor=save_executor, pending_future=pending_save,
                 )
 
                 if patience_counter >= args.patience:
@@ -1089,10 +1252,14 @@ def main() -> None:
                 underlying.set_grad_checkpointing(True)
             model = get_active_train_model()
 
+            active_loader_size = final_image_size
             train_loader, val_loader, eval_tf = _build_loaders(
                 df, gene_cols, train_idx, val_idx, args.img_dir,
                 final_image_size, norm_mean, norm_std, args.crop_mode, args.blur_prob,
                 args.batch_size, args.num_workers, args.prefetch_factor,
+                eval_batch_size=args.eval_batch_size, cache_val_ram=args.cache_val_ram,
+                masks_arr=masks_arr, has_valid_mask=has_valid_mask,
+                mask_prob=args.mask_prob, random_bg_prob=args.random_bg_prob,
             )
 
             ema = ModelEmaV3(
@@ -1113,7 +1280,9 @@ def main() -> None:
                 weight_decay=args.weight_decay,
                 layer_decay=args.layer_decay,
             )
-            opt_p = torch.optim.AdamW(prog_groups)
+            opt_p = torch.optim.AdamW(prog_groups, fused=use_fused_adam)
+            live_eval_model_p = get_eval_model(underlying, is_live=True)
+            ema_eval_model_p = get_eval_model(ema.module, is_live=False)
             sched_p = CosineAnnealingLR(opt_p, T_max=args.progressive_epochs, eta_min=args.lr * 0.005)
             if resume_state and resume_state["stage"] == "progressive":
                 opt_p.load_state_dict(resume_state["optimizer_state_dict"])
@@ -1139,10 +1308,12 @@ def main() -> None:
                     device, autocast_dtype, channels_last, args.grad_accum,
                     args.max_grad_norm, ema=ema, mixup_prob=args.mixup_prob, rng=rng,
                     desc=f"Stage 3 (hi-res {final_image_size}px) {ep}/{args.progressive_epochs}",
-                    status_cb=_s3_cb, val_overhead_ratio=0.35,
+                    status_cb=_s3_cb, val_overhead_ratio=(0.15 if args.cache_val_ram else 0.35),
                 )
-                val_live = evaluate(model, val_loader, device, criterion, autocast_dtype, "none", channels_last)
-                val_ema = evaluate(ema.module, val_loader, device, criterion, autocast_dtype, "none", channels_last)
+                val_live, val_ema = evaluate_dual(
+                    live_eval_model_p, ema_eval_model_p, val_loader, device, criterion,
+                    autocast_dtype, "none", channels_last, norm_mean=norm_mean, norm_std=norm_std,
+                )
                 sched_p.step()
                 elapsed = time.time() - t0
 
@@ -1198,6 +1369,7 @@ def main() -> None:
                     last_path, "progressive", ep, global_epoch, underlying, ema, opt_p, sched_p,
                     best_mAP, best_source, best_epoch, 0, history,
                     current_meta(final_image_size, global_epoch, "progressive", val_live["mAP"], val_ema["mAP"], best_source, True),
+                    executor=save_executor, pending_future=pending_save,
                 )
 
         # =====================================================
@@ -1238,12 +1410,20 @@ def main() -> None:
             best_ckpt["model_state_dict"] = _to_storage_state_dict(final_model.state_dict(), fp16=not args.save_fp32_best)
             torch.save(best_ckpt, best_path)
 
-        val_ds = PythonGeneDataset(df, args.img_dir, gene_cols=gene_cols, indices=val_idx, transform=eval_tf)
-        test_ds = PythonGeneDataset(df, args.img_dir, gene_cols=gene_cols, indices=test_idx, transform=eval_tf)
-        val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=True)
-        test_loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=True)
+        _flush_pending_save()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
-        val_tta = evaluate(final_model, val_loader, device, criterion, autocast_dtype, args.tta, channels_last)
+        if not (args.cache_val_ram and eval_img_size == active_loader_size):
+            val_ds = PythonGeneDataset(df, args.img_dir, gene_cols=gene_cols, indices=val_idx, transform=eval_tf)
+            val_loader = DataLoader(val_ds, batch_size=args.eval_batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=True)
+        test_ds = PythonGeneDataset(df, args.img_dir, gene_cols=gene_cols, indices=test_idx, transform=eval_tf)
+        test_loader = DataLoader(test_ds, batch_size=args.eval_batch_size, shuffle=False, num_workers=args.num_workers, pin_memory=True)
+
+        val_tta = evaluate(
+            final_model, val_loader, device, criterion, autocast_dtype, args.tta, channels_last,
+            norm_mean=norm_mean, norm_std=norm_std,
+        )
         print(f"Val mAP (TTA={args.tta}): {val_tta['mAP']:.4f}", flush=True)
 
         thresholds_dict, val_f1_dict = optimize_thresholds_pr(val_tta["probs"], val_tta["targets"], gene_cols)
@@ -1251,7 +1431,10 @@ def main() -> None:
             json.dump(thresholds_dict, f, indent=2)
         print(f"Saved PR-curve optimal thresholds to {thresholds_json}", flush=True)
 
-        test_tta = evaluate(final_model, test_loader, device, criterion, autocast_dtype, args.tta, channels_last)
+        test_tta = evaluate(
+            final_model, test_loader, device, criterion, autocast_dtype, args.tta, channels_last,
+            norm_mean=norm_mean, norm_std=norm_std,
+        )
         print(f"\nTest mAP (TTA={args.tta}): {test_tta['mAP']:.4f} | Test loss: {test_tta['loss']:.5f}", flush=True)
 
         thresh_arr = np.array([thresholds_dict[g] for g in gene_cols], dtype=np.float32)
@@ -1329,6 +1512,7 @@ def main() -> None:
                     print(f"Uploaded {remote_name} -> hf://{args.hf_repo}", flush=True)
 
         if args.cleanup_last and os.path.exists(last_path):
+            _flush_pending_save()
             os.remove(last_path)
             print(f"Removed resumable checkpoint {last_path} after clean completion.", flush=True)
 
@@ -1340,6 +1524,11 @@ def main() -> None:
             error=f"{type(exc).__name__}: {exc}",
         )
         raise
+    finally:
+        try:
+            _flush_pending_save()
+        finally:
+            save_executor.shutdown(wait=True)
 
 
 if __name__ == "__main__":

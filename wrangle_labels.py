@@ -48,6 +48,7 @@ def clean_genes(
     labels: pd.DataFrame,
     drop_contradictions: bool = True,
     merge_butter_lesser: bool = False,
+    merge_coral_glow: bool = False,
 ) -> tuple[pd.DataFrame, list[str]]:
     labels = labels.copy()
     labels.loc[labels["genes"].isna() | (labels["genes"] == "[]"), "genes"] = '["Normal"]'
@@ -57,10 +58,16 @@ def clean_genes(
     for lst in parsed:
         visual = [item.strip() for item in lst if item and not is_recessive_het(item)]
         if merge_butter_lesser:
-            # Butter and Lesser are visually identical allelic lines; deduplicate
-            # unless both are present (Butter+Lesser = Blue-Eyed Leucistic, keep
-            # a single merged tag so single-gene Butter/Lesser aren't confused).
+            # Optional legacy merge (off by default — RGI confirmed Butter and Lesser
+            # are genetically distinct variants, so keep them separate unless requested).
             visual = ["Lesser/Butter" if g in ("Butter", "Lesser") else g for g in visual]
+        if merge_coral_glow:
+            # Banana and Coral Glow are confirmed the exact same sex-linked allele
+            # (two breeder line names for one mutation); normalize to Banana.
+            visual = [
+                "Banana" if g == "Coral Glow" else ("Super Banana" if g == "Super Coral Glow" else g)
+                for g in visual
+            ]
         # Preserve order while deduplicating
         visual = list(dict.fromkeys(visual))
         if not visual:
@@ -73,20 +80,22 @@ def clean_genes(
         # Biologically impossible combos are a high-precision signature of
         # scraper parent-trait leakage (Sire/Dam chips merged onto the baby):
         #   1) "Normal" co-occurring with any visual morph
-        #   2) "Pastel" and "Super Pastel" on the same snake (same single locus)
+        #   2) Any "<Morph>" and "Super <Morph>" on the same snake (e.g. Pastel + Super Pastel,
+        #      Orange Dream + Super Orange Dream, Enchi + Super Enchi, Yellow Belly + Super Yellow Belly)
         def _is_contradiction(g_list: list[str]) -> bool:
             s = set(g_list)
             if "Normal" in s and len(s) > 1:
                 return True
-            if "Pastel" in s and "Super Pastel" in s:
-                return True
+            for g in s:
+                if g.startswith("Super ") and g[6:] in s:
+                    return True
             return False
 
         bad_mask = labels["genes"].apply(_is_contradiction)
         n_bad = int(bad_mask.sum())
         if n_bad > 0:
             print(f"Dropped {n_bad:,} biologically contradictory rows "
-                  f"(Normal+morph or Pastel+Super Pastel)")
+                  f"(Normal+morph or any <Morph>+Super <Morph>)")
             labels = labels.loc[~bad_mask].reset_index(drop=True)
 
     union = sorted({gene for lst in labels["genes"] for gene in lst})
@@ -124,7 +133,12 @@ def main():
     parser.add_argument(
         "--merge-butter-lesser",
         action="store_true",
-        help="Merge visually indistinguishable Butter and Lesser into 'Lesser/Butter'.",
+        help="Optional legacy merge of Butter and Lesser into 'Lesser/Butter' (off by default; genetically distinct).",
+    )
+    parser.add_argument(
+        "--merge-coral-glow",
+        action="store_true",
+        help="Merge Coral Glow into Banana (and Super Coral Glow into Super Banana; same sex-linked allele).",
     )
     parser.add_argument(
         "--img-dir",
@@ -150,6 +164,7 @@ def main():
         labels,
         drop_contradictions=not args.keep_contradictions,
         merge_butter_lesser=args.merge_butter_lesser,
+        merge_coral_glow=args.merge_coral_glow,
     )
     print(f"Found {len(gene_columns)} unique visual genes (recessive hets excluded)")
 

@@ -29,7 +29,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from v4.dataset import load_masks_for_ids
+from v4.dataset import load_masks_for_ids, normalize_visual_traits
 from v4.model import load_v4_checkpoint
 from v4.train import composite_val_score, evaluate_v4_on_split, resolve_paths
 
@@ -73,9 +73,7 @@ def main() -> None:
         on="morphmarket_id",
         how="inner",
     )
-    df_all["vis_list"] = df_all["own_traits_visual"].apply(
-        lambda s: json.loads(s) if isinstance(s, str) and s.strip() else ["Normal"]
-    )
+    df_all["vis_list"] = df_all["own_traits_visual"].apply(lambda s: normalize_visual_traits(s)[0])
     df_all["vis_set"] = df_all["vis_list"].apply(frozenset)
 
     df_val = df_all[(df_all["v4_split"] == "val") & (df_all["in_usable_clutch"] == True)].copy()
@@ -86,10 +84,11 @@ def main() -> None:
     )
     df_rgi_vt = df_vt[df_vt["clutch_id"].isin(rgi_vt_cids)].copy()
 
+    active_verdicts = ("keep_dorsal", "keep_belly", "keep_head") if getattr(model, "use_view_embed", False) else ("keep_dorsal",)
     eval_lids = set(df_val["morphmarket_id"]) | set(df_test["morphmarket_id"])
     eval_img_ids = set(
         qa_df.loc[
-            (qa_df["qa_verdict"] == "keep_dorsal") & (qa_df["morphmarket_id"].astype(str).isin(eval_lids)),
+            (qa_df["qa_verdict"].isin(active_verdicts)) & (qa_df["morphmarket_id"].astype(str).isin(eval_lids)),
             "image_id",
         ].astype(str)
     )
@@ -112,9 +111,13 @@ def main() -> None:
         thresholds, device, batch_size=args.batch_size, num_workers=args.num_workers, eval_raw_also=True,
     )
 
-    # Hardcoded Step-0 v3 baseline on the exact same val split (from Step 1 / Epoch 0)
-    step0_val_masked = {"composite": 0.85584, "clutch_auroc": 0.8763, "delta1_acc": 0.9270, "delta1_3plus_acc": 0.8771, "null_auroc": 0.8431, "macro_mAP": 0.6717, "micro_f1": 0.7266}
-    step0_val_ens = {"composite": 0.85888, "clutch_auroc": 0.8791, "delta1_acc": 0.9309, "delta1_3plus_acc": 0.8732, "null_auroc": 0.8434, "macro_mAP": 0.6764, "micro_f1": 0.7337}
+    # Hardcoded Step-0 v3 baseline applies strictly to the 37-morph vocabulary
+    if len(labels) == 37:
+        step0_val_masked = {"composite": 0.85584, "clutch_auroc": 0.8763, "delta1_acc": 0.9270, "delta1_3plus_acc": 0.8771, "null_auroc": 0.8431, "macro_mAP": 0.6717, "micro_f1": 0.7266}
+        step0_val_ens = {"composite": 0.85888, "clutch_auroc": 0.8791, "delta1_acc": 0.9309, "delta1_3plus_acc": 0.8732, "null_auroc": 0.8434, "macro_mAP": 0.6764, "micro_f1": 0.7337}
+    else:
+        step0_val_masked = None
+        step0_val_ens = None
 
     summary = {
         "evaluated_ckpt": str(args.ckpt),
